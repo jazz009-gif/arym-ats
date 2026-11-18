@@ -1,0 +1,297 @@
+{
+ "New York, NY": {
+  "county": "Bronx / Kings / New York / Queens / Richmond",
+  "lodging_max": 342,
+  "meals": 92
+ },
+ "Brooklyn, NY": {
+  "county": "Bronx / Kings / New York / Queens / Richmond",
+  "lodging_max": 342,
+  "meals": 92
+ },
+ "Chicago, IL": {
+  "county": "Cook / Lake",
+  "lodging_max": 234,
+  "meals": 92
+ },
+ "Minneapolis, MN": {
+  "county": "Hennepin / Ramsey",
+  "lodging_max": 148,
+  "meals": 92
+ },
+ "Atlanta, GA": {
+  "county": "Fulton / Dekalb",
+  "lodging_max": 197,
+  "meals": 86
+ },
+ "Boston, MA": {
+  "county": "Suffolk, city of Cambridge",
+  "lodging_max": 349,
+  "meals": 92
+ },
+ "Seattle, WA": {
+  "county": "King",
+  "lodging_max": 248,
+  "meals": 92
+ },
+ "San Francisco, CA": {
+  "county": "San Francisco",
+  "lodging_max": 272,
+  "meals": 92
+ },
+ "Washington, DC": {
+  "county": "Washington DC (also the cities of Alexandria, Falls Church and Fairfax, and the counties of Arlington and Fairfax, in Virginia; and the counties of Montgomery and Prince George's in Maryland)",
+  "lodging_max": 276,
+  "meals": 92
+ },
+ "Nashville, TN": {
+  "county": "Davidson",
+  "lodging_max": 248,
+  "meals": 86
+ },
+ "Charlotte, NC": {
+  "county": "Mecklenburg",
+  "lodging_max": 131,
+  "meals": 80
+ },
+ "Fresno, CA": {
+  "county": "Fresno",
+  "lodging_max": 129,
+  "meals": 86
+ },
+ "Tampa, FL": {
+  "county": "Pinellas / Hillsborough",
+  "lodging_max": 200,
+  "meals": 80
+ },
+ "Orlando, FL": {
+  "county": "Orange",
+  "lodging_max": 169,
+  "meals": 80
+ },
+ "Austin, TX": {
+  "county": "Travis",
+  "lodging_max": 187,
+  "meals": 80
+ },
+ "San Antonio, TX": {
+  "county": "Bexar",
+  "lodging_max": 161,
+  "meals": 74
+ },
+ "Saint Paul, MN": {
+  "county": "Hennepin / Ramsey",
+  "lodging_max": 148,
+  "meals": 92
+ },
+ "Portland, OR": {
+  "county": "Multnomah",
+  "lodging_max": 155,
+  "meals": 86
+ },
+ "Detroit, MI": {
+  "county": "Wayne",
+  "lodging_max": 152,
+  "meals": 74
+ },
+ "Columbus, OH": {
+  "county": "Franklin",
+  "lodging_max": 131,
+  "meals": 80
+ },
+ "Indianapolis, IN": {
+  "county": "Marion / Hamilton",
+  "lodging_max": 133,
+  "meals": 80
+ },
+ "Baltimore, MD": {
+  "county": "Anne Arundel",
+  "lodging_max": 161,
+  "meals": 80
+ },
+ "Milwaukee, WI": {
+  "county": "Milwaukee",
+  "lodging_max": 140,
+  "meals": 80
+ },
+ "Tucson, AZ": {
+  "county": "Pima",
+  "lodging_max": 171,
+  "meals": 80
+ },
+ "Sacramento, CA": {
+  "county": "Sacramento",
+  "lodging_max": 150,
+  "meals": 86
+ },
+ "Kansas City, MO": {
+  "county": "Jackson / Clay / Cass / Platte",
+  "lodging_max": 135,
+  "meals": 80
+ },
+ "Colorado Springs, CO": {
+  "county": "El Paso",
+  "lodging_max": 168,
+  "meals": 86
+ },
+ "Omaha, NE": {
+  "county": "Douglas",
+  "lodging_max": 122,
+  "meals": 80
+ },
+ "Raleigh, NC": {
+  "county": "Wake",
+  "lodging_max": 131,
+  "meals": 74
+ },
+ "Charleston, SC": {
+  "county": "Charleston / Berkeley / Dorchester",
+  "lodging_max": 288,
+  "meals": 92
+ },
+ "Savannah, GA": {
+  "county": "Chatham",
+  "lodging_max": 176,
+  "meals": 80
+ },
+ "Baton Rouge, LA": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "meals": 68
+ },
+ "New Orleans, LA": {
+  "county": "Orleans / Jefferson Parishes",
+  "lodging_max": 179,
+  "meals": 80
+ },
+ "Jackson, MS": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "meals": 68
+ },
+ "Little Rock, AR": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "meals": 68
+ },
+ "Spokane, WA": {
+  "county": "Spokane",
+  "lodging_max": 126,
+  "meals": 86
+ },
+ "Boise, ID": {
+  "county": "Ada",
+  "lodging_max": 191,
+  "meals": 86
+ },
+ "Salt Lake City, UT": {
+  "county": "Salt Lake / Tooele",
+  "lodging_max": 142,
+  "meals": 80
+ },
+ "Fargo, ND": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "meals": 68
+ },
+ "Sioux Falls, SD": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "meals": 68
+ },
+ "Wichita, KS": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "meals": 68
+ },
+ "Tulsa, OK": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "meals": 68
+ },
+ "Amarillo, TX": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "meals": 68
+ },
+ "Lubbock, TX": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "meals": 68
+ },
+ "El Paso, TX": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "meals": 68
+ },
+ "Corpus Christi, TX": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "meals": 68
+ },
+ "Brownsville, TX": {
+  "county": "Cameron",
+  "lodging_max": 140,
+  "meals": 74
+ },
+ "Bakersfield, CA": {
+  "county": "Kern",
+  "lodging_max": 132,
+  "meals": 74
+ },
+ "Modesto, CA": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "meals": 68
+ },
+ "Stockton, CA": {
+  "county": "San Joaquin",
+  "lodging_max": 132,
+  "meals": 74
+ },
+ "Erie, PA": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "meals": 68
+ },
+ "Albany, NY": {
+  "county": "Albany",
+  "lodging_max": 117,
+  "meals": 86
+ },
+ "Buffalo, NY": {
+  "county": "Erie",
+  "lodging_max": 139,
+  "meals": 80
+ },
+ "Rochester, NY": {
+  "county": "Monroe",
+  "lodging_max": 132,
+  "meals": 80
+ },
+ "Syracuse, NY": {
+  "county": "Onondaga / Oswego",
+  "lodging_max": 122,
+  "meals": 80
+ },
+ "Hartford, CT": {
+  "county": "Hartford",
+  "lodging_max": 138,
+  "meals": 80
+ },
+ "Providence, RI": {
+  "county": "Providence / Bristol",
+  "lodging_max": 154,
+  "meals": 80
+ },
+ "Burlington, VT": {
+  "county": "Chittenden",
+  "lodging_max": 202,
+  "meals": 86
+ },
+ "Manchester, NH": {
+  "county": "Hillsborough",
+  "lodging_max": 130,
+  "meals": 74
+ }
+}

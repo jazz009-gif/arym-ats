@@ -1,0 +1,1125 @@
+{
+ "Albuquerque, NM": {
+  "county": "Bernalillo",
+  "lodging_max": 144,
+  "monthly": [
+   144,
+   144,
+   144,
+   144,
+   144,
+   144,
+   144,
+   144,
+   144,
+   144,
+   144,
+   144
+  ],
+  "meals": 80
+ },
+ "Anchorage, AK": null,
+ "Birmingham, AL": {
+  "county": "Jefferson",
+  "lodging_max": 126,
+  "monthly": [
+   126,
+   126,
+   126,
+   126,
+   126,
+   126,
+   126,
+   126,
+   126,
+   126,
+   126,
+   126
+  ],
+  "meals": 80
+ },
+ "Carlsbad, NM": {
+  "county": "Eddy",
+  "lodging_max": 155,
+  "monthly": [
+   155,
+   155,
+   155,
+   155,
+   155,
+   155,
+   155,
+   155,
+   155,
+   155,
+   155,
+   155
+  ],
+  "meals": 74
+ },
+ "Casper, WY": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Cheyenne, WY": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Citrus Heights, CA": {
+  "county": "Sacramento",
+  "lodging_max": 150,
+  "monthly": [
+   150,
+   150,
+   150,
+   150,
+   150,
+   150,
+   150,
+   150,
+   150,
+   150,
+   150,
+   150
+  ],
+  "meals": 86
+ },
+ "Dallas, TX": {
+  "county": "Dallas",
+  "lodging_max": 191,
+  "monthly": [
+   170,
+   170,
+   170,
+   191,
+   191,
+   191,
+   170,
+   170,
+   170,
+   170,
+   170,
+   170
+  ],
+  "meals": 80
+ },
+ "Eugene, OR": {
+  "county": "Lane",
+  "lodging_max": 192,
+  "monthly": [
+   132,
+   132,
+   132,
+   132,
+   132,
+   132,
+   132,
+   132,
+   192,
+   192,
+   162,
+   162
+  ],
+  "meals": 80
+ },
+ "Fulda, MN": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Gig Harbor, WA": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Grants, NM": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Hertford, NC": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Hollister, CA": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Idaho Falls, ID": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Jamaica Plain, MA": {
+  "county": "Suffolk, city of Cambridge",
+  "lodging_max": 349,
+  "monthly": [
+   349,
+   209,
+   209,
+   209,
+   209,
+   291,
+   291,
+   291,
+   291,
+   291,
+   291,
+   349
+  ],
+  "meals": 92
+ },
+ "Kennewick, WA": {
+  "county": "Benton / Franklin",
+  "lodging_max": 130,
+  "monthly": [
+   130,
+   130,
+   130,
+   130,
+   130,
+   130,
+   130,
+   130,
+   130,
+   130,
+   130,
+   130
+  ],
+  "meals": 86
+ },
+ "Kilgore, TX": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "La Jara, CO": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Laconia, NH": {
+  "county": "Belknap",
+  "lodging_max": 182,
+  "monthly": [
+   182,
+   140,
+   140,
+   140,
+   140,
+   140,
+   140,
+   140,
+   182,
+   182,
+   182,
+   182
+  ],
+  "meals": 74
+ },
+ "Las Vegas, NV": {
+  "county": "Clark",
+  "lodging_max": 159,
+  "monthly": [
+   126,
+   126,
+   126,
+   159,
+   159,
+   159,
+   126,
+   126,
+   126,
+   126,
+   126,
+   126
+  ],
+  "meals": 86
+ },
+ "Lincoln, NE": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Lompoc, CA": {
+  "county": "Santa Barbara",
+  "lodging_max": 262,
+  "monthly": [
+   205,
+   205,
+   205,
+   205,
+   205,
+   205,
+   205,
+   205,
+   205,
+   262,
+   262,
+   205
+  ],
+  "meals": 92
+ },
+ "Longmont, CO": {
+  "county": "Boulder / Broomfield",
+  "lodging_max": 173,
+  "monthly": [
+   173,
+   125,
+   125,
+   125,
+   125,
+   125,
+   125,
+   173,
+   173,
+   173,
+   173,
+   173
+  ],
+  "meals": 80
+ },
+ "Madison, WI": {
+  "county": "Dane",
+  "lodging_max": 138,
+  "monthly": [
+   138,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   138,
+   138,
+   138,
+   138,
+   138
+  ],
+  "meals": 80
+ },
+ "Marquette, MI": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "New Bedford, MA": {
+  "county": "Plymouth / Bristol",
+  "lodging_max": 126,
+  "monthly": [
+   126,
+   126,
+   126,
+   126,
+   126,
+   126,
+   126,
+   126,
+   126,
+   126,
+   126,
+   126
+  ],
+  "meals": 80
+ },
+ "New Ulm, MN": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Ogallala, NE": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Oklahoma City, OK": {
+  "county": "Oklahoma",
+  "lodging_max": 116,
+  "monthly": [
+   116,
+   116,
+   116,
+   116,
+   116,
+   116,
+   116,
+   116,
+   116,
+   116,
+   116,
+   116
+  ],
+  "meals": 80
+ },
+ "Payson, AZ": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Pueblo, CO": {
+  "county": "El Paso",
+  "lodging_max": 168,
+  "monthly": [
+   123,
+   123,
+   123,
+   123,
+   123,
+   123,
+   123,
+   123,
+   168,
+   168,
+   168,
+   123
+  ],
+  "meals": 86
+ },
+ "Puyallup, WA": {
+  "county": "Pierce",
+  "lodging_max": 136,
+  "monthly": [
+   136,
+   136,
+   136,
+   136,
+   136,
+   136,
+   136,
+   136,
+   136,
+   136,
+   136,
+   136
+  ],
+  "meals": 86
+ },
+ "Red Bluff, CA": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Roswell, NM": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Sacramento, CA": {
+  "county": "Sacramento",
+  "lodging_max": 150,
+  "monthly": [
+   150,
+   150,
+   150,
+   150,
+   150,
+   150,
+   150,
+   150,
+   150,
+   150,
+   150,
+   150
+  ],
+  "meals": 86
+ },
+ "Santa Fe, NM": {
+  "county": "Santa Fe",
+  "lodging_max": 167,
+  "monthly": [
+   167,
+   142,
+   142,
+   122,
+   122,
+   167,
+   167,
+   167,
+   167,
+   167,
+   167,
+   167
+  ],
+  "meals": 80
+ },
+ "Santa Rosa, CA": {
+  "county": "Sonoma",
+  "lodging_max": 157,
+  "monthly": [
+   157,
+   157,
+   157,
+   157,
+   157,
+   157,
+   157,
+   157,
+   157,
+   157,
+   157,
+   157
+  ],
+  "meals": 86
+ },
+ "Shreveport, LA": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Sierra Vista, AZ": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Skowhegan, ME": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Sulphur, LA": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Tahoka, TX": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Tulare, CA": {
+  "county": "Tulare",
+  "lodging_max": 131,
+  "monthly": [
+   131,
+   131,
+   131,
+   131,
+   131,
+   131,
+   131,
+   131,
+   131,
+   131,
+   131,
+   131
+  ],
+  "meals": 80
+ },
+ "Turlock, CA": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Utqiagvik, AK": null,
+ "Waco, TX": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "West Palm Beach, FL": {
+  "county": "Palm Beach / Hendry",
+  "lodging_max": 244,
+  "monthly": [
+   171,
+   171,
+   171,
+   244,
+   244,
+   244,
+   244,
+   143,
+   143,
+   143,
+   143,
+   143
+  ],
+  "meals": 86
+ },
+ "Windom, MN": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Winnfield, LA": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Wolfeboro, NH": {
+  "county": "Caroll",
+  "lodging_max": 161,
+  "monthly": [
+   144,
+   144,
+   144,
+   144,
+   144,
+   118,
+   118,
+   118,
+   118,
+   161,
+   161,
+   144
+  ],
+  "meals": 80
+ },
+ "Ypsilanti, MI": {
+  "county": "Washtenaw",
+  "lodging_max": 146,
+  "monthly": [
+   125,
+   125,
+   125,
+   125,
+   125,
+   125,
+   146,
+   146,
+   146,
+   146,
+   146,
+   125
+  ],
+  "meals": 80
+ },
+ "Big Sandy, MT": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Cresco, IA": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Courtland, VA": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Sheridan, WY": {
+  "county": "Applies for all locations without specified rates",
+  "lodging_max": 110,
+  "monthly": [
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110,
+   110
+  ],
+  "meals": 68
+ },
+ "Houston, TX": {
+  "county": "Montgomery / Fort Bend / Harris",
+  "lodging_max": 128,
+  "monthly": [
+   128,
+   128,
+   128,
+   128,
+   128,
+   128,
+   128,
+   128,
+   128,
+   128,
+   128,
+   128
+  ],
+  "meals": 80
+ },
+ "Denver, CO": {
+  "county": "Boulder / Broomfield",
+  "lodging_max": 173,
+  "monthly": [
+   173,
+   125,
+   125,
+   125,
+   125,
+   125,
+   125,
+   173,
+   173,
+   173,
+   173,
+   173
+  ],
+  "meals": 80
+ },
+ "Phoenix, AZ": {
+  "county": "Maricopa",
+  "lodging_max": 229,
+  "monthly": [
+   160,
+   160,
+   160,
+   160,
+   229,
+   229,
+   161,
+   161,
+   113,
+   113,
+   113,
+   160
+  ],
+  "meals": 86
+ },
+ "Los Angeles, CA": {
+  "county": "Los Angeles / Orange / Ventura / Edwards AFB less the city of Santa Monica",
+  "lodging_max": 191,
+  "monthly": [
+   191,
+   191,
+   191,
+   191,
+   191,
+   191,
+   191,
+   191,
+   191,
+   191,
+   191,
+   191
+  ],
+  "meals": 86
+ },
+ "Philadelphia, PA": {
+  "county": "Philadelphia",
+  "lodging_max": 218,
+  "monthly": [
+   218,
+   218,
+   156,
+   156,
+   156,
+   156,
+   187,
+   187,
+   187,
+   187,
+   187,
+   218
+  ],
+  "meals": 92
+ }
+}

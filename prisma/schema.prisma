@@ -1,0 +1,384 @@
+// Healthcare Staffing ATS — Prisma schema (mirrors FastAPI SQLAlchemy models)
+// Used by Next.js API routes in dev/sandbox. Production uses FastAPI + PostgreSQL.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  users         User[]
+  candidates    Candidate[]
+  jobs          Job[]
+  submissions   Submission[]
+  activities    Activity[]
+  files         File[]
+  featureFlags  FeatureFlag[] @relation("OrgFeatureFlags")
+  settings      OrganizationSetting[]
+
+  @@map("organizations")
+}
+
+model User {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  email          String
+  passwordHash   String   @map("password_hash")
+  firstName      String   @map("first_name")
+  lastName       String   @map("last_name")
+  role           String   @default("recruiter")
+  isActive       Boolean  @default(true) @map("is_active")
+  refreshTokenJti String? @map("refresh_token_jti")
+  lastLoginAt    DateTime? @map("last_login_at")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  activities   Activity[]
+  assignedCandidates Candidate[] @relation("CandidateRecruiter")
+  createdCandidates   Candidate[] @relation("CandidateCreator")
+  contactLogs  CandidateContactLog[]
+
+  @@unique([organizationId, email], name: "uq_org_email")
+  @@index([email])
+  @@map("users")
+}
+
+model Skill {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  candidates Candidate[]
+  jobs       Job[]
+
+  @@map("skills")
+}
+
+model Candidate {
+  id                  String    @id @default(cuid())
+  organizationId      String    @map("organization_id")
+  firstName           String    @map("first_name")
+  lastName            String    @map("last_name")
+  email               String
+  phone               String?
+  // Professional classification
+  profession          String?   // RN | LPN | Allied | IT | Non-IT
+  specialty           String?
+  yearsExperience     Int?      @map("years_experience")
+  location            String?
+  address             String?   // Full street address
+  state               String?
+  zipcode             String?
+  // Time-based availability: "immediately" | "2 weeks" | "1 month" | "3 months" | "6 months"
+  availableIn         String?   @map("available_in")
+  availability        String    @default("open_to_work")
+  status              String    @default("available") // available | assigned | placed | not_available
+  // Where the candidate came from
+  source              String?   // LinkedIn | Referral | Job Board | Direct | Agency | Other
+  // Document status flags (AI-tracked)
+  hasResume           Boolean   @default(false) @map("has_resume")
+  hasSSN              Boolean   @default(false) @map("has_ssn")
+  hasDL               Boolean   @default(false) @map("has_dl")
+  hasCovid            Boolean   @default(false) @map("has_covid")
+  hasCertificate      Boolean   @default(false) @map("has_certificate")
+  hasLicense          Boolean   @default(false) @map("has_license")
+  hasReferences       Boolean   @default(false) @map("has_references")
+  // AI-generated highlights from resume
+  aiHighlights        String?   @map("ai_highlights")
+  // Preferred job types: "permanent" | "contract" | "travel" | "per_diem" (comma-separated)
+  jobTypes            String?   @map("job_types")
+  notes               String?
+  // Recruiter ownership — when a recruiter contacts (call/email) a candidate,
+  // the candidate becomes "assigned" to them and disappears from other recruiters' lists.
+  assignedRecruiterId String?   @map("assigned_recruiter_id")
+  // Tracking
+  lastContactedAt     DateTime? @map("last_contacted_at")
+  lastContactedBy     String?   @map("last_contacted_by")
+  lastContactMethod   String?   @map("last_contact_method") // call | email
+  lastRespondedAt     DateTime? @map("last_responded_at")
+  profileUpdatedAt    DateTime? @map("profile_updated_at")
+  // Candidate preferences
+  preferredContact    String?   @map("preferred_contact") // email | phone | either
+  preferredLocation   String?   @map("preferred_location")
+  // Cooldown: when a candidate is marked "not_available", admin sets how many days
+  // before they become recruitable again or visible to other recruiters.
+  cooldownUntil       DateTime? @map("cooldown_until")
+  createdById         String?   @map("created_by_id")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  organization       Organization @relation(fields: [organizationId], references: [id])
+  assignedRecruiter  User?        @relation("CandidateRecruiter", fields: [assignedRecruiterId], references: [id])
+  createdBy          User?        @relation("CandidateCreator", fields: [createdById], references: [id])
+  skills             Skill[]
+  submissions        Submission[]
+  files              File[]
+  activities         Activity[]
+  contactLogs        CandidateContactLog[]
+
+  @@index([organizationId])
+  @@index([email])
+  @@index([profession])
+  @@index([specialty])
+  @@index([state])
+  @@index([status])
+  @@index([assignedRecruiterId])
+  @@index([availability])
+  @@map("candidates")
+}
+
+model CandidateContactLog {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  candidateId    String   @map("candidate_id")
+  userId         String   @map("user_id")
+  // call | email | sms | note | status_change
+  method         String
+  // connected | no_answer | wrong_number | not_available | retired | deceased | do_not_contact | replied | left_voicemail | note
+  outcome        String?
+  note           String?
+  // For call: duration in seconds; for sms/email: message body
+  meta           String?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  candidate Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id])
+
+  @@index([organizationId])
+  @@index([candidateId])
+  @@index([userId])
+  @@index([method])
+  @@map("candidate_contact_logs")
+}
+
+model Job {
+  id                       String   @id @default(cuid())
+  organizationId           String   @map("organization_id")
+  title                    String
+  client                   String?
+  specialty                String?
+  description              String?
+  location                 String?
+  employmentType           String   @default("permanent") @map("employment_type")
+  openings                 Int      @default(1)
+  requiredExperienceYears  Int?     @map("required_experience_years")
+  status                   String   @default("open")
+  createdAt                DateTime @default(now()) @map("created_at")
+  updatedAt                DateTime @updatedAt @map("updated_at")
+
+  organization Organization  @relation(fields: [organizationId], references: [id])
+  skills       Skill[]
+  submissions  Submission[]
+  activities   Activity[]
+
+  @@index([organizationId])
+  @@index([title])
+  @@index([status])
+  @@map("jobs")
+}
+
+model Submission {
+  id             String    @id @default(cuid())
+  organizationId String    @map("organization_id")
+  candidateId    String    @map("candidate_id")
+  jobId          String    @map("job_id")
+  stage          String    @default("NEW")
+  status         String    @default("active")
+  notes          String?
+  lastActivityAt DateTime? @map("last_activity_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  candidate    Candidate    @relation(fields: [candidateId], references: [id])
+  job          Job          @relation(fields: [jobId], references: [id])
+  interviews   Interview[]
+  offers       Offer[]
+  placement    Placement?
+
+  @@unique([candidateId, jobId], name: "uq_candidate_job")
+  @@index([organizationId])
+  @@index([candidateId])
+  @@index([jobId])
+  @@index([stage])
+  @@map("submissions")
+}
+
+model Interview {
+  id            String    @id @default(cuid())
+  organizationId String   @map("organization_id")
+  submissionId  String    @map("submission_id")
+  scheduledAt   DateTime  @map("scheduled_at")
+  interviewType String?   @map("interview_type")
+  location      String?
+  feedback      String?
+  outcome       String?
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  submission Submission @relation(fields: [submissionId], references: [id])
+
+  @@index([organizationId])
+  @@index([submissionId])
+  @@map("interviews")
+}
+
+model Offer {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  submissionId   String   @map("submission_id")
+  offerDate      DateTime @map("offer_date")
+  salary         String?
+  status         String   @default("sent")
+  notes          String?
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  submission Submission @relation(fields: [submissionId], references: [id])
+
+  @@index([organizationId])
+  @@index([submissionId])
+  @@map("offers")
+}
+
+model Placement {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  submissionId   String   @unique @map("submission_id")
+  startDate      DateTime @map("start_date")
+  placementType  String?  @map("placement_type")
+  fee            String?
+  notes          String?
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  submission Submission @relation(fields: [submissionId], references: [id])
+
+  @@index([organizationId])
+  @@map("placements")
+}
+
+model Activity {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  userId         String?  @map("user_id")
+  candidateId    String?  @map("candidate_id")
+  jobId          String?  @map("job_id")
+  submissionId   String?  @map("submission_id")
+  type           String
+  title          String
+  description    String?
+  meta           String?
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  user         User?         @relation(fields: [userId], references: [id])
+  candidate    Candidate?   @relation(fields: [candidateId], references: [id])
+  job          Job?         @relation(fields: [jobId], references: [id])
+
+  @@index([organizationId])
+  @@index([type])
+  @@index([candidateId])
+  @@index([jobId])
+  @@map("activities")
+}
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  organizationId String?  @map("organization_id")
+  userId         String?  @map("user_id")
+  action         String
+  resourceType   String?  @map("resource_type")
+  resourceId     String?  @map("resource_id")
+  ipAddress      String?  @map("ip_address")
+  detail         String?
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@index([organizationId])
+  @@index([action])
+  @@map("audit_logs")
+}
+
+model File {
+  id              String   @id @default(cuid())
+  organizationId  String   @map("organization_id")
+  candidateId     String?  @map("candidate_id")
+  ownerId         String?  @map("owner_id")
+  fileName        String   @map("file_name")
+  storageKey      String   @map("storage_key")
+  storageProvider String   @default("r2") @map("storage_provider")
+  contentType     String?  @map("content_type")
+  sizeBytes       Int?     @map("size_bytes")
+  kind            String   @default("resume")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  candidate    Candidate?   @relation(fields: [candidateId], references: [id])
+
+  @@index([organizationId])
+  @@index([candidateId])
+  @@map("files")
+}
+
+model OrganizationSetting {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  key            String
+  value          String?
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@unique([organizationId, key], name: "organizationId_key")
+  @@index([organizationId])
+  @@map("organization_settings")
+}
+
+model FeatureFlag {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  organizations Organization[] @relation("OrgFeatureFlags")
+
+  @@map("feature_flags")
+}
+
+// v172 build fix — the L2 persistent cache table (gsa-server.ts referenced it
+// via db.gsaRateCache but the model was never added during the v101 refactor).
+model GsaRateCache {
+  zip       String
+  fy        Int
+  lodging   Int
+  meals     Int
+  area      String
+  source    String   @default("api")
+  peakMonth String?
+  county    String?
+  city      String?
+  state     String?
+  fetchedAt DateTime @default(now()) @map("fetched_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@id([zip, fy])
+  @@map("gsa_rate_cache")
+}
