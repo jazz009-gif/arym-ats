@@ -1,14 +1,25 @@
+<<<<<<< HEAD
 # Environment and secrets
+=======
+>>>>>>> 4bfeff7 (Add gitignore and clean repository)
 .env
 .env.*
 !.env.example
 
+<<<<<<< HEAD
 # Python
+=======
+node_modules/
+.next/
+out/
+
+>>>>>>> 4bfeff7 (Add gitignore and clean repository)
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .venv/
 
+<<<<<<< HEAD
 # Node
 node_modules/
 .next/
@@ -18,9 +29,18 @@ out/
 *.tsbuildinfo
 
 # Local databases
+=======
+*.tsbuildinfo
+
+>>>>>>> 4bfeff7 (Add gitignore and clean repository)
 *.db
 *.sqlite
 *.sqlite3
 
+<<<<<<< HEAD
 # Logs
 *.log
+=======
+*.log
+.DS_Store
+>>>>>>> 4bfeff7 (Add gitignore and clean repository)
