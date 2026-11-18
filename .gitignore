@@ -1,0 +1,14 @@
+node_modules/
+.next/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+*.log
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+uploads/
+db/custom.db
+backend/*.db

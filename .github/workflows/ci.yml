@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: arym_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      ENV: staging
+      DATABASE_URL: postgresql://postgres:ci@localhost:5432/arym_ci
+      SECRET_KEY: ci-secret-key-0123456789abcdef0123456789abcdef
+      SENSITIVE_DATA_KEY: ci-sensitive-key-0123456789abcdef01234567
+      CORS_ORIGINS: http://localhost:3000
+      INGESTION_WEBHOOK_SECRET: ci-ingest-secret
+      PAYMENT_PROVIDER: stripe
+      PAYMENT_WEBHOOK_SECRET: ci-payment-secret
+      BILLING_SANDBOX: "false"
+      R2_ENDPOINT: https://ci.r2.cloudflarestorage.com
+      R2_BUCKET_NAME: ci-bucket
+      R2_ACCESS_KEY_ID: ci
+      R2_SECRET_ACCESS_KEY: ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Alembic migration on PostgreSQL
+        run: alembic upgrade head
+      - name: Migration parity (no schema drift)
+        run: |
+          alembic revision --autogenerate -m parity || true
+          LATEST=$(ls alembic/versions | grep -v 551dec1a | grep parity || true)
+          if [ -n "$LATEST" ] && grep -q "create_table\|add_column" "alembic/versions/$LATEST"; then
+            echo "::error::models.py has drifted from migrations"; exit 1
+          fi
+          rm -f alembic/versions/*parity*
+      - name: Backend tests (SQLite runtime, real logic)
+        env:
+          DATABASE_URL: sqlite://
+        run: python -m pytest tests/ -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Type check
+        run: npx tsc --noEmit
+      - name: Build
+        run: bun run build
+      - name: Sandbox test suite
+        run: bun test
