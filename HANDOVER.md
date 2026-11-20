@@ -1,133 +1,90 @@
-# ARYM-ATS — PROJECT HANDOVER DOCUMENT
-**Purpose:** Any AI assistant (ChatGPT, Kimi Code, Claude, Codex) reading this file has FULL context. Do NOT ask the user technical questions — this file contains everything. The user is a non-coder: explain nothing, just execute and report results in plain language.
+# ARYM-ATS — MASTER HANDOVER (updated 2026-11-21, by AutoClaw sync session)
+
+**Purpose:** Any AI assistant (ChatGPT, Kimi Code, Claude, Codex, AutoClaw) reading this file has FULL context. Do NOT ask the user technical questions — this file contains everything. The user is a non-coder: explain nothing, just execute and report results in plain language (Hinglish).
 
 ---
 
 ## 1. PROJECT OVERVIEW
 
-**Name:** arym-ats (repo: private GitHub, local copy at `~/Downloads/arym-ats`)
-**What it is:** A production-grade SaaS — an Applicant Tracking System (ATS) for healthcare staffing/recruiting agencies.
-**Core flows:** Recruiter logs in → creates jobs → adds candidates → creates submissions (candidate → job) → tracks status. Includes candidate packet PDF generation, PII masking/reveal with audit trail, billing (subscriptions), and ingestion webhooks.
-**Goal:** Get from "works in sandbox" to "deployed live production app with real domain, HTTPS, and payments."
+- **Name:** arym-ats — multi-tenant healthcare-staffing ATS SaaS (US small agencies: 1–20 recruiters, travel nurse/allied/locum/perm)
+- **Repo:** https://github.com/jazz009-gif/arym-ats (PRIVATE)
+- **Source of truth:** `~/Downloads/arym-ats` (synced with GitHub main — commit 972c339, 2026-11-21)
+- **Goal:** sandbox → live production (domain, HTTPS, payments) for pilot with 3–5 design partners
 
-### Tech Stack (FIXED — do not change)
+### Tech stack (FIXED — do not change)
 | Layer | Technology |
 |---|---|
-| Frontend | Next.js (App Router) + TypeScript + Tailwind + shadcn — Node.js runtime |
-| Backend | Python FastAPI + SQLAlchemy + Alembic |
-| Database | PostgreSQL via **Supabase** (already provisioned) |
-| Cache/Broker | Redis + Celery (worker.py) |
-| File storage | Cloudflare R2 |
-| Email | Resend |
-| SMS | Twilio |
-| AI | Groq API |
-| Payments | Razorpay (India) — currently sandbox |
-| Auth | JWT (access + refresh), argon2 passwords, TOTP MFA |
+| Frontend | Next.js 16 (App Router) + TypeScript + Tailwind + shadcn — Node.js |
+| Backend | Python 3.12 FastAPI + SQLAlchemy 2 + Alembic |
+| Database | PostgreSQL via **Supabase** (⚠️ user's project is in Tokyo — create East-US project before deploy) |
+| Cache/Broker | Redis + Celery (`app/worker.py`, queue `arym`, DLQ + replay) |
+| Files | Cloudflare R2 (private bucket, signed URLs) |
+| Email | Resend · SMS: Twilio (deferred) · AI: Groq · Payments: Razorpay adapter pending (webhooks are Stripe-shaped today) |
+| Auth | JWT access+refresh (rotation, JTI), argon2id, TOTP MFA (platform owner) |
 
 ---
 
-## 2. CURRENT STATUS (updated 2026-11-21)
+## 2. CURRENT TRUTH — what is DONE (verified)
 
-### ✅ DONE — Backend Audit (Prompt 1)
-- **55/55 backend tests passing** (`pytest`, SQLite in-memory via conftest.py).
-- Added missing dependency `email-validator>=2.0` to `backend/requirements.txt` (app crashed at import without it).
-- Created `backend/.venv` (Python 3.12). ⚠️ **The Mac system Python is 3.9 — ALWAYS run backend via `backend/.venv`, never `python3` directly.**
-- `CLAUDE.md` created at repo root — read it first for live project state.
-- NOTE: `sensitive.router` and `sensitive.files_router` in `main.py` are TWO DISTINCT routers (prefixes `/sensitive` and `/org/files`) — do NOT "deduplicate" them.
-- OpenAPI: 41 paths, no duplicate path+method pairs.
+**Backend (48 routes, 47 tables, 55/55 pytest green — verified 21-Nov on Python 3.12):**
+- Auth (argon2id, refresh rotation, MFA), org-scoped RBAC, tenant isolation (tested)
+- Sensitive-data vault: one-time tokens, AES-GCM at rest, masked SSN/DOB, audit
+- Private storage service (R2 presign), durable ingestion worker (retry/backoff/DLQ/replay, ARYM rules)
+- Billing webhooks (signature-verified, idempotent) + entitlements + sandbox gate
+- Platform routes (orgs/billing/support/crashes/settings), request-ID + Sentry hooks, health live/ready
+- `email-validator` dependency present (>=2.2)
 
-### ⏳ PENDING — in order, one per work session:
-1. **Prompt 2 — Missing recruiter UI pages** (below)
-2. **Prompt 3 — Frontend ↔ Backend wiring + local setup doc**
-3. **Prompt 4 — End-to-end smoke test**
-4. **Then: Production deployment** (roadmap in §5)
+**Phase-1 infrastructure (merged 21-Nov, commit 972c339):**
+- `backend/Dockerfile` + root `Dockerfile` (Bun build → Node standalone)
+- `docker-compose.yml` + `docker-compose.prod.yml` (api, worker, redis, web, caddy)
+- `caddy/Caddyfile` (staging :80) + `caddy/Caddyfile.prod` (auto-TLS for app/admin/api.yourats.com)
+- `backend/scripts/backup_db_to_r2.py` + `restore_db_from_r2.py` (nightly pg_dump → R2, 7-day retention)
+- `docs/production/07-HOSTINGER-DEPLOY.md` (step-by-step) + `08-SECURITY-CHECKLIST.md`
+- `.github/workflows/ci.yml` (auto on push: alembic-on-Postgres parity + pytest + tsc + build + bun tests) and `deploy.yml` (INERT until repo var `VPS_DEPLOY_ENABLED=true` + secrets `VPS_HOST/VPS_USER/VPS_SSH_KEY`)
 
-### Known cosmetic issues
-- FastAPI TestClient deprecation warning (starlette/httpx version) — harmless, ignore.
-- Migrations only tested on SQLite locally; production uses PostgreSQL (settings validation enforces at boot).
+**Phase-2 START (21-Nov):**
+- `backend/app/routers/compat_v1.py` — serves the Next.js recruiter app's `/api/v1/*` contract on real models (org-scoped via JWT; additive, canonical routers untouched)
+- Frontend routed pages: `/login`, `/dashboard`, `/jobs`, `/candidates`, `/submissions` (+ `route-pages.tsx`)
+- `backend/seed_dev.py` (idempotent demo seed), `LOCAL_SETUP.md` (exact local run commands)
 
----
-
-## 3. THE PROMPTS (execute in order, one per session)
-
-Before each prompt, commit a checkpoint:
-```bash
-cd ~/Downloads/arym-ats && git add . && git commit -m "checkpoint"
-```
-
-### PROMPT 2 — Build missing recruiter pages
-```
-The Next.js frontend is missing these recruiter pages: /login, /dashboard, /jobs, /candidates, /submissions. Build them. Requirements: (1) reuse existing components from src/components/ats and src/components/ui, do NOT create a new design system, (2) data must come from the existing API client in src/lib/api-client.ts which calls the backend FastAPI at the URL in NEXT_PUBLIC_API_URL, (3) /login must call POST /auth/login and store the JWT using the existing logic in src/lib/auth-jwt.ts, (4) dashboard shows: total jobs, total candidates, submissions this week, (5) all pages must be responsive. After each page, run `npm run build` and fix any errors before moving to the next page. When all 5 pages are done, update CLAUDE.md with what was built.
-```
-
-### PROMPT 3 — Wire frontend to backend end to end
-```
-Verify and fix the connection between the Next.js frontend and the FastAPI backend end to end. Steps: (1) create .env.local with NEXT_PUBLIC_API_URL=http://localhost:8000, (2) start the backend using backend/.venv (source backend/.venv/bin/activate && uvicorn backend.app.main:app --port 8000), (3) start the frontend with npm run dev, (4) walk through the full flow: login page → dashboard → jobs list → candidate detail, and fix any API mismatch, CORS error, or auth header issue you find. Do not proceed past a broken step until it works. At the end write a file LOCAL_SETUP.md with exact commands to start both servers. Update CLAUDE.md.
-```
-
-### PROMPT 4 — Full smoke test
-```
-Run a full end-to-end smoke test of the app locally: register/login as a recruiter, create a job, add a candidate, create a submission, view the candidate packet. Fix any bug that blocks the flow. Then run `npm run build` for the frontend and the backend test suite one final time. Give a final report: what works end to end, what is still broken, and what remains before production deploy. Update CLAUDE.md with the final state.
-```
+**PENDING (in order, one prompt per session):**
+1. Prompt 3 — full frontend↔backend wiring verification via compat router (CORS, auth headers, API mismatches) — LOCAL_SETUP.md has the run steps
+2. Prompt 4 — end-to-end smoke test (login → job → candidate → submission → packet)
+3. Expand compat_v1 to the remaining mock operations (~400+ still mock-only: deal sheets, submittal packets, announcements, platform console surfaces)
+4. Owner values (Supabase East-US pooler string, R2 token, openssl keys) → VPS deploy per 07 guide → 08 checklist → production (gated on approval)
+5. Razorpay adapter (live payments; keep BILLING_SANDBOX=true until then)
 
 ---
 
-## 4. QUOTA RULES (user is on a limited AI plan — CRITICAL)
+## 3. VERSION MAP (which folder is what — do NOT work in stale folders)
 
-The user's AI coding quota works in **5-hour rolling windows**. To avoid wasting quota:
-1. **One prompt per session.** Never combine prompts.
-2. **Every prompt ends with "update CLAUDE.md"** — do it, so the next session starts with zero re-explaining.
-3. If a session must end mid-task: stop cleanly and write in CLAUDE.md exactly where you stopped and what's next.
-4. User runs tests/builds locally when asked — but prefer having the assistant do it; only ask the user for things requiring accounts/passwords/payment.
-5. Never paste huge files into chat — read them from disk.
+| Location | What | Status |
+|---|---|---|
+| `~/Downloads/arym-ats` | **THE repo** (GitHub-synced, everything) | ✅ USE THIS |
+| `~/Downloads/ATS/arym-ats-v172` | 20-Nov snapshot (pre-Phase-2) | reference only |
+| `~/Downloads/ATS/arym-ats-v171` | oldest scaffold | archive |
+| `~/Downloads/arym-ats.zip` etc. | old zips | archive |
 
----
-
-## 5. PRODUCTION DEPLOYMENT ROADMAP (after Prompt 4 passes)
-
-User has: **Supabase (PostgreSQL) ✅**, **GitHub private repo ✅**, **Plus plan on Kimi (limited quota)**.
-
-### Phase 1 — Accounts (user does, assistant guides)
-- Domain: buy on Cloudflare/Namecheap (~₹800–1200/yr), e.g. `arymats.com`
-- Cloudflare R2 (file storage, 10GB free)
-- Resend (email, free tier) — verify domain
-- Razorpay (payments) — complete KYC to move from sandbox to live
-- Sentry (error monitoring, free tier)
-
-### Phase 2 — Deploy
-- **Frontend → Vercel** (free tier fine): connect GitHub repo, set `NEXT_PUBLIC_API_URL` to the backend URL.
-- **Backend → Railway** (easiest) or Hetzner/DigitalOcean VPS (cheaper, more control): Docker or direct `uvicorn`; repo already has Caddyfile for HTTPS.
-- Set all env vars from `.env.example` in the hosting dashboards (never commit real secrets — repo already has .gitignore, verify `.env` is ignored).
-- Point domain: `app.arymats.com` → Vercel, `api.arymats.com` → Railway/VPS (Cloudflare DNS).
-- Run Alembic migrations against production Postgres (Supabase) before first boot.
-
-### Phase 3 — Go-live checklist
-- `BILLING_SANDBOX=false` only after Razorpay webhook verified with a real ₹1 test payment
-- CORS_ORIGINS set to real domain only
-- SENTRY_DSN set
-- DB backups enabled (Supabase PITR or scheduled dumps)
-- docs/production/ has 6 ready docs (architecture, migration plan, deployment, runbook, account checklist, readiness report) — READ THEM before deploying.
+If you find `~/Downloads/arym-ats` behind GitHub: `git fetch origin && git merge origin/main` — never start a fresh copy.
 
 ---
 
-## 6. KEY LOCATIONS
+## 4. DEPLOYMENT (owner actions — files already prepared)
 
-| What | Where |
-|---|---|
-| Backend entry | `backend/app/main.py` (41 API paths) |
-| Backend routers | `backend/app/routers/` (auth, org, billing, ingestion, platform, sensitive, health) |
-| Backend venv (ALWAYS use) | `backend/.venv` |
-| Frontend pages | `src/app/` (only `/` and `/candidate/[id]` exist — 5 more needed) |
-| Shared components | `src/components/ats`, `src/components/ui` |
-| API client | `src/lib/api-client.ts` |
-| Auth logic | `src/lib/auth-jwt.ts`, `auth-context.tsx` |
-| Env template | `.env.example` |
-| Live status doc | `CLAUDE.md` (repo root) |
-| Production docs | `docs/production/` (6 docs) |
-| Change history | `worklog.md` (~460KB) |
+- Fill values from `ARYM_Values_Worksheet.md` (in AutoClaw workspace `~/Downloads/ATS/`; copy into repo if needed): Supabase **East-US** Session-pooler `DATABASE_URL`, R2 endpoint+bucket+token, `SECRET_KEY`/`SENSITIVE_DATA_KEY` via `openssl rand -hex 32`
+- Buy Hostinger **KVM 2** (Ubuntu 24.04, **US East** location) → follow `docs/production/07-HOSTINGER-DEPLOY.md` exactly
+- Domain later: 3 A-records `app/admin/api` → VPS IP (staging runs on bare IP without domain)
+- **SECRETS NEVER in git/chat.** `BILLING_SANDBOX=true` until payment provider live. Never claim HIPAA compliance. `ENV=production` refuses to boot with weak/missing keys (by design).
 
-## 7. USER COMMUNICATION RULES
-- User is a non-coder (Hindi/Hinglish speaker). Reply in Hinglish.
-- After each prompt completes, give a plain-language report: what was done, what works now, what the next prompt is.
-- Never ask the user to write or edit code manually.
-- If you need secrets/keys, ask the user to paste them privately and tell them where to get each one.
+## 5. RULES (non-negotiable)
+1. Run backend ONLY via `backend/.venv` (Mac system Python is 3.9 — code needs 3.10+; CI uses 3.12)
+2. Do NOT recreate/overwrite the backend; extend it. Do NOT delete `db/` archive or SQLite tests.
+3. `sensitive.router` and `sensitive.files_router` are TWO distinct routers (prefixes `/sensitive`, `/org/files`) — do not "deduplicate".
+4. Never silently fall back to mock data when `NEXT_PUBLIC_API_BASE_URL` is set; sandbox mock = local dev only.
+5. Existing tests must stay green (55 backend + frontend suite); don't weaken tests to pass.
+6. Quota rule: ONE prompt per session, end every session with "update CLAUDE.md" stating exactly where you stopped.
+
+## 6. HOW TO VERIFY HEALTH
+- CI: GitHub repo → Actions tab → `CI` green on every push
+- Local: `LOCAL_SETUP.md` commands; backend `pytest` (55) + frontend `npx tsc --noEmit`
+- Deployed: `GET /health/ready` → `{"checks":{"database":true,...}}`

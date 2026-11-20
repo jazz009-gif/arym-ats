@@ -106,3 +106,6 @@ Five routed pages now exist alongside the original hash/SPA entry (`/`):
   SQLite in CI).
 - System Python is 3.9; the backend requires Python 3.10+ — always run via a
   venv (e.g. `backend/.venv`), not the system interpreter.
+
+## Sync note (21-Nov, AutoClaw)
+Repo synced with GitHub main (972c339): Phase-1 infra merged in, Phase-2 files committed+pushed. CI green expected on Actions tab. HANDOVER.md rewritten as MASTER handover.
