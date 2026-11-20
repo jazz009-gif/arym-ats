@@ -16,7 +16,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.routers import auth, billing, health, ingestion, org, platform, sensitive
+from app.routers import auth, billing, compat_v1, health, ingestion, org, platform, sensitive
 from app.settings import settings
 
 logging.basicConfig(level=logging.INFO, format='{"ts":"%(asctime)s","level":"%(levelname)s","msg":"%(message)s"}')
@@ -109,6 +109,7 @@ app.include_router(sensitive.files_router)
 app.include_router(ingestion.router)
 app.include_router(billing.router)
 app.include_router(platform.router)
+app.include_router(compat_v1.router)
 
 
 @app.get("/")

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { apiFetch } from "@/lib/api-client";
+import { apiFetch, type Paginated, type Submission } from "@/lib/api-client";
 import { useAppStore } from "@/lib/app-store";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +13,9 @@ import {
   Send,
   ClipboardCheck,
   Trophy,
+  Briefcase,
+  Users,
+  CalendarClock,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -109,6 +112,27 @@ export function Dashboard() {
         if (cancelled) return;
         setError(e.message);
         setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadKey]);
+
+  // 2) Submissions this week — counted from the shared submissions endpoint
+  //    (created within the last 7 days), shown as a headline KPI.
+  const [weekSubmissions, setWeekSubmissions] = useState<number | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch<Paginated<Submission>>("/api/v1/submissions")
+      .then((res) => {
+        if (cancelled) return;
+        const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+        setWeekSubmissions(
+          res.items.filter((s) => s.created_at && new Date(s.created_at).getTime() >= weekAgo).length
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setWeekSubmissions(null);
       });
     return () => {
       cancelled = true;
@@ -216,6 +240,32 @@ export function Dashboard() {
       <div>
         <h2 className="text-2xl font-bold tracking-tight text-slate-900">Welcome back!</h2>
         <p className="text-sm text-muted-foreground">Here&apos;s what needs your attention today</p>
+      </div>
+
+      {/* Headline KPIs — total jobs, total candidates, submissions this week */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {[
+          { label: "Total Jobs", value: data.stats.jobs_count, icon: Briefcase },
+          { label: "Total Candidates", value: data.stats.candidates_count, icon: Users },
+          { label: "Submissions This Week", value: weekSubmissions, icon: CalendarClock },
+        ].map((kpi) => {
+          const Icon = kpi.icon;
+          return (
+            <Card key={kpi.label} className="premium-card border border-slate-200">
+              <CardContent className="flex items-center gap-3 p-4">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-sm">
+                  <Icon className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-medium text-muted-foreground">{kpi.label}</p>
+                  <p className="text-xl font-bold text-slate-900">
+                    {kpi.value === null ? "—" : kpi.value}
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
+          );
+        })}
       </div>
 
       {/* Four equal stage cards in ONE row — Funnel → Submitted → Onboarding → Placement */}

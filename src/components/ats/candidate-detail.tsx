@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, useRef, useCallback, type ChangeEvent } from "react";
 import { useAppStore } from "@/lib/app-store";
 import { apiFetch, getStoredUser, type Candidate, type Submission, type CandidateTimelineActivity, type JobListItem, type Paginated } from "@/lib/api-client";
+import { API_BASE } from "@/lib/mock-db";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -451,7 +452,7 @@ export function CandidateDetail({ fixedId }: { fixedId?: string }) {
     }
     // Production: fetch from FastAPI
     const token = localStorage.getItem("ats_access_token");
-    fetch(`/api/v1/files/${fileId}/download`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    fetch(`${API_BASE}/api/v1/files/${fileId}/download`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
       .then((r) => { if (!r.ok) throw new Error("Download failed"); return r.blob(); })
       .then((blob) => { const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = fileName; a.click(); URL.revokeObjectURL(url); })
       .catch(() => toast.error("Download will be available once database is connected"));
@@ -467,7 +468,7 @@ export function CandidateDetail({ fixedId }: { fixedId?: string }) {
     }
     // Production: fetch from FastAPI
     const token = localStorage.getItem("ats_access_token");
-    fetch(`/api/v1/files/${fileId}/download`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    fetch(`${API_BASE}/api/v1/files/${fileId}/download`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
       .then((r) => { if (!r.ok) throw new Error("Preview failed"); return r.blob(); })
       .then((blob) => { const url = URL.createObjectURL(blob); window.open(url, "_blank"); })
       .catch(() => toast.error("Preview will be available once database is connected"));

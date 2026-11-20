@@ -178,6 +178,9 @@ class Candidate(IdMixin, Base):
     # these; full values are never decrypted outside audited platform actions
     ssn_masked: Mapped[str] = mapped_column(String(20), default="")
     dob_masked: Mapped[str] = mapped_column(String(20), default="")
+    # recruiter-app profile fields with no dedicated column (availability,
+    # certificates, submittal sections, doc expiries, …) — additive JSON bag
+    profile_data: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 class CandidateSkill(IdMixin, Base):

@@ -120,7 +120,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(authUser);
     } else {
       // Production: call FastAPI
-      const resp = await fetch("/api/v1/auth/login", {
+      const { API_BASE } = await import("@/lib/mock-db");
+      const resp = await fetch(`${API_BASE}/api/v1/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),

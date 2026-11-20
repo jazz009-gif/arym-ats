@@ -4961,9 +4961,11 @@ export const mockApi = {
 
 /**
  * In production: NEXT_PUBLIC_API_BASE_URL = "https://api.yourdomain.com"
- * In sandbox: not set → uses mock adapter
+ * (NEXT_PUBLIC_API_URL is accepted as an alias)
+ * In sandbox: neither set → uses mock adapter
  */
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "";
+const API_BASE =
+  process.env.NEXT_PUBLIC_API_BASE_URL || process.env.NEXT_PUBLIC_API_URL || "";
 export const IS_MOCK = !API_BASE;
 
 export { API_BASE };

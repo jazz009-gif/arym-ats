@@ -1,5 +1,68 @@
 # CLAUDE.md
 
+## Frontend status (Next.js, `src/`) — as of 2026-11-21
+
+### Recruiter pages (routes)
+
+Five routed pages now exist alongside the original hash/SPA entry (`/`):
+
+| Route | View rendered | Source |
+|---|---|---|
+| `/login` | `LoginPage` (redirects to `/dashboard` once authed) | `src/app/login/page.tsx` |
+| `/dashboard` | AppShell view `dashboard` (recruiter/manager/admin aware) | `src/app/dashboard/page.tsx` |
+| `/jobs` | AppShell view `jobs` (`JobsList`) | `src/app/jobs/page.tsx` |
+| `/candidates` | AppShell view `candidates` (`CandidatesList`) | `src/app/candidates/page.tsx` |
+| `/submissions` | AppShell view `submissions` (`SubmittedList`) | `src/app/submissions/page.tsx` |
+
+- All five share `src/components/ats/route-pages.tsx`: `LoginRoutePage` and
+  `AuthedRoutePage({ view })`. The authed wrapper guards the session
+  (redirects to `/login` when logged out), pins the zustand
+  `useAppStore` view to the route, renders the existing `AppShell`
+  (topbar/nav included, fully responsive), and keeps the URL in sync when
+  in-app navigation moves between the routed views.
+- `/login` uses the existing `useAuth().login` flow → `POST /api/v1/auth/login`
+  → JWT stored by the existing `setAuth` logic in `src/lib/api-client.ts`
+  (localStorage access/refresh/user keys). Note: `src/lib/auth-jwt.ts` is the
+  SERVER-side sign/verify module (used by the Next API routes); client-side
+  token storage lives in `api-client.ts`.
+- The dashboard (`src/components/ats/dashboard.tsx`) now shows a headline KPI
+  strip — **Total Jobs**, **Total Candidates** (from
+  `/api/v1/dashboard/recruiter` `stats`), **Submissions This Week** (counted
+  from `/api/v1/submissions`, created within 7 days) — responsive
+  `grid-cols-1 sm:grid-cols-3`, built from the existing `Card` components.
+- All data flows through `apiFetch` in `src/lib/api-client.ts`. Production
+  mode now prefixes requests with the API base URL: `NEXT_PUBLIC_API_BASE_URL`
+  (with `NEXT_PUBLIC_API_URL` accepted as an alias, mirrored in
+  `mock-db.ts`'s `IS_MOCK`). When neither is set, the in-sandbox mock adapter
+  serves the data.
+- `npm run build` passes; all five routes prerender static (`○`).
+
+## Frontend ↔ backend integration — as of 2026-11-21
+
+- End-to-end walkthrough verified against the live stack (login → dashboard →
+  jobs → candidates → candidate profile): `.env.local` sets
+  `NEXT_PUBLIC_API_URL=http://localhost:8000`, which turns mock mode OFF and
+  points `apiFetch` at FastAPI. Exact startup commands: **LOCAL_SETUP.md**.
+- The frontend's `/api/v1/*` contract is served by a compatibility router,
+  `backend/app/routers/compat_v1.py` (registered in `backend/app/main.py`).
+  It maps the frontend's expected shapes onto the production models:
+  auth (login/refresh/me with the `user` payload the auth context stores),
+  `/dashboard/recruiter`, jobs (+meta), candidates (+auxiliary profile reads,
+  matching jobs), submissions, and small stubs (notifications, tasks,
+  platform-status, crash, coversheets). Canonical routes are untouched.
+- Fixed during the walkthrough:
+  - `src/lib/auth-context.tsx` production login fetched a RELATIVE
+    `/api/v1/auth/login` (404 on the Next origin) — now prefixed with
+    `API_BASE`.
+  - `src/components/ats/candidate-detail.tsx` file download/preview fetches
+    had the same relative-path bug — now prefixed.
+  - Compat jobs return `specialty` populated from the backend `discipline`
+    field (the AI panels read it — "float to null" artifact) and submissions
+    carry `internal_job_id` (profile showed "Job ID: 0000").
+- Local demo data comes from `backend/seed_dev.py` (idempotent; demo creds
+  match the login page's prefill buttons).
+- Backend tests still 55 passed / 0 failed; `npm run build` passes.
+
 ## Backend status (FastAPI, `backend/`) — as of 2026-11-21
 
 ### Test suite

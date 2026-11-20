@@ -87,7 +87,8 @@ async function refreshAccessToken(): Promise<string | null> {
 
   // Production: call FastAPI
   try {
-    const resp = await fetch("/api/v1/auth/refresh", {
+    const { API_BASE } = await import("@/lib/mock-db");
+    const resp = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refresh_token: refreshToken }),
@@ -117,7 +118,7 @@ export async function apiFetch<T>(
   options: RequestInit = {}
 ): Promise<T> {
   // Sandbox: use mock adapter only when NEXT_PUBLIC_API_BASE_URL is empty
-  const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "";
+  const { API_BASE } = await import("@/lib/mock-db");
   if (!API_BASE) {
     const { mockApi } = await import("@/lib/mock-db");
     return mockRoute<T>(path, options);
@@ -133,14 +134,15 @@ export async function apiFetch<T>(
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  let resp = await fetch(path, { ...options, headers });
+  const url = `${API_BASE}${path}`;
+  let resp = await fetch(url, { ...options, headers });
 
   // Try refresh on 401
   if (resp.status === 401) {
     const newToken = await refreshAccessToken();
     if (newToken) {
       headers["Authorization"] = `Bearer ${newToken}`;
-      resp = await fetch(path, { ...options, headers });
+      resp = await fetch(url, { ...options, headers });
     } else {
       clearAuth();
       if (typeof window !== "undefined") {
