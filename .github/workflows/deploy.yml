@@ -1,0 +1,49 @@
+# Manual production deploy — gated on a GitHub "production" environment approval.
+#
+# SETUP (one-time, owner):
+#   1. Repo Settings → Environments → create "production" → add required reviewers (you)
+#   2. Repo Settings → Secrets: VPS_HOST, VPS_USER, VPS_SSH_KEY (private key, no passphrase preferred)
+#   3. Repo Settings → Variables: VPS_DEPLOY_ENABLED = true   (workflow stays inert until this exists)
+#   4. /opt/arym on the VPS must be a git clone of this repo (see 07-HOSTINGER-DEPLOY.md §2)
+#
+# Until steps 1-3 are done, this workflow does nothing (job skips). CI still runs on every push.
+
+name: deploy-production
+on:
+  workflow_dispatch:
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
+    steps:
+      - id: check
+        run: |
+          if [ "${{ vars.VPS_DEPLOY_ENABLED }}" = "true" ] && [ -n "${{ secrets.VPS_HOST }}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Deploy disabled — set VPS_DEPLOY_ENABLED=true + VPS_* secrets to enable."
+          fi
+
+  deploy:
+    needs: gate
+    if: needs.gate.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    environment: production        # approval gate lives here
+    steps:
+      - name: Deploy to VPS (pull → build → migrate → up)
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script_stop: true
+          script: |
+            cd /opt/arym
+            git pull --ff-only
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml build
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm api alembic upgrade head
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+            curl -fsS localhost/health/ready

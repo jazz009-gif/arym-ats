@@ -1,0 +1,12 @@
+# Production Caddy — automatic HTTPS via Let's Encrypt.
+# Prereq: DNS A-records for all three hosts → VPS IP (ports 80/443 open).
+
+app.yourats.com, admin.yourats.com {
+	encode gzip
+	reverse_proxy web:3000
+}
+
+api.yourats.com {
+	encode gzip
+	reverse_proxy api:8000
+}
