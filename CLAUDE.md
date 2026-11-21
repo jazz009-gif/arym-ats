@@ -109,3 +109,10 @@ Five routed pages now exist alongside the original hash/SPA entry (`/`):
 
 ## Sync note (21-Nov, AutoClaw)
 Repo synced with GitHub main (972c339): Phase-1 infra merged in, Phase-2 files committed+pushed. CI green expected on Actions tab. HANDOVER.md rewritten as MASTER handover.
+
+## FINAL SMOKE-TEST STATE (2026-11-21 — AutoClaw Prompt-4 session)
+- **E2E PASS (real backend, real API mode):** login (recruiter@example.com/Recruiter@123) → /dashboard (real KPIs: 9 jobs, 8 candidates, 6 submissions) → /jobs (9 rows incl. 2 API-created) → /candidates (8 rows) → /candidate/{id} detail (masked SSN + secure-link button + Submittal Package tab + 11% complete) → UI "Upload Documents" dialog (type=Resume, maya_resume.txt) → "Resume uploaded" toast → GET /api/v1/candidates/{id}/submittal-packet → **total_files: 2** (uploads listed with metadata)
+- **BUG FIXED:** compat_v1 `submittal-packet` was a stub (always total_files:0) → now queries FileRecord (org-scoped, deleted_at IS NULL) and merges `files_meta` (note/cert_type/license_number). Verify with pytest + UI.
+- **Honest limitations (not bugs):** document BYTES live only in the browser blob store locally — R2 `/org/files` presign wiring is still pending (Phase-2); "Generate Submittal Packet & Submit" stays disabled until starred required docs are uploaded (by design).
+- **Final runs:** `npm run build` PASS (all routes incl. /login /dashboard /jobs /candidates /submissions /candidate/[id]); backend `pytest` **55/55 PASS**.
+- **Next:** remaining compat surfaces (deal sheets, submittal packets PDF merge, platform console) → owner values worksheet → VPS deploy (docs/production/07) → security checklist (08).

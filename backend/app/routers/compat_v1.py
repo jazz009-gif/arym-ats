@@ -880,9 +880,48 @@ def candidate_upload_document(candidate_id: str, body: UploadDocumentIn, db: Ses
 
 @router.get("/candidates/{candidate_id}/submittal-packet")
 def candidate_submittal_packet(candidate_id: str, db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
+    """E2E smoke fix (2026-11-21): was a stub returning total_files=0 —
+    now lists the candidate's FileRecord rows (org-scoped, not deleted)
+    plus per-file metadata captured at upload time (note/cert_type/
+    license_number). Document BYTES live in private object storage (R2);
+    the /org/files presign flow uploads them separately."""
     org = org_scope(auth)
-    _get_org_candidate(db, org, candidate_id)
-    return {"success": True, "total_files": 0, "message": "No documents uploaded yet"}
+    c = _get_org_candidate(db, org, candidate_id)
+    recs = (
+        db.query(FileRecord)
+        .filter(
+            FileRecord.organization_id == org,
+            FileRecord.candidate_id == c.id,
+            FileRecord.deleted_at.is_(None),
+        )
+        .order_by(FileRecord.created_at.desc())
+        .all()
+    )
+    pdata = dict(c.profile_data or {})
+    meta_by_id = {m.get("id"): m for m in (pdata.get("files_meta") or []) if isinstance(m, dict)}
+    files = []
+    for r in recs:
+        m = meta_by_id.get(r.id, {})
+        files.append({
+            "id": r.id,
+            "file_name": r.filename,
+            "doc_type": r.kind,
+            "content_type": r.content_type or None,
+            "size_bytes": r.size_bytes or 0,
+            "uploaded_by": _recruiter_name(db, r.uploader_id) if r.uploader_id else None,
+            "uploaded_at": _iso(r.created_at),
+            "note": m.get("note"),
+            "cert_type": m.get("cert_type"),
+            "license_number": m.get("license_number"),
+        })
+    if not files:
+        return {"success": True, "total_files": 0, "message": "No documents uploaded yet"}
+    return {
+        "success": True,
+        "total_files": len(files),
+        "files": files,
+        "message": f"Submittal packet ready - {len(files)} document(s)",
+    }
 
 
 @router.get("/candidates/{candidate_id}/matching-jobs")
