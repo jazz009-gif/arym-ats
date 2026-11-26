@@ -13,3 +13,4 @@ redis>=5
 pyotp>=2.9
 uvicorn>=0.30
 pytest>=8
+psycopg[binary]>=3.1
