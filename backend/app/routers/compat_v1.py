@@ -6,12 +6,14 @@ Every handler is org-scoped through the JWT exactly like /org routes.
 """
 from __future__ import annotations
 
+import math
+import re
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -106,15 +108,16 @@ def dashboard_recruiter(db: Session = Depends(get_db), auth: AuthContext = Depen
     org = org_scope(auth)
     candidates = db.query(Candidate).filter(Candidate.organization_id == org).all()
     jobs = db.query(Job).filter(Job.organization_id == org).all()
-    subs = db.query(Submission).filter(Submission.organization_id == org).all()
     interactions = db.query(Activity).filter(Activity.organization_id == org).count()
 
     funnel = [c for c in candidates if c.status in ("new", "screening")]
-    active = [s for s in subs if s.status not in ("rejected",)]
-    placed = [s for s in subs if s.status == "placed"]
-
-    def count(status: str) -> int:
-        return sum(1 for s in subs if s.status == status)
+    # Same classification as the stage lists (stage vocabulary, recruiter scope,
+    # onboarding vs placement split) — the dashboard cards must agree with the
+    # pages they open.
+    lists = ListParams()
+    submitted = submissions_submitted_list(lists, db, auth)
+    onboarding = submissions_onboarding_list(lists, db, auth)
+    placement = submissions_placement_list(lists, db, auth)
 
     return {
         "stats": {
@@ -132,25 +135,15 @@ def dashboard_recruiter(db: Session = Depends(get_db), auth: AuthContext = Depen
             "inactive_count": 0,
             "no_response_count": 0,
             "exiting_count": 0,
-            "submitted_count": len(active) - len(placed),
-            "submitted_categories": {
-                "internally_submitted": count("submitted") + count("screening"),
-                "externally_submitted": 0,
-                "client_feedback": 0,
-                "interview": count("interviewing"),
-                "offer": count("offer"),
-                "rejected": count("rejected"),
-            },
-            "onboarding_count": 0,
-            "onboarding_categories": {
-                "started_onboarding": 0, "bg_drug": 0, "license_verification": 0,
-                "not_responding": 0, "start_delayed": 0, "ready_to_start": 0,
-            },
-            "placement_count": len(placed),
-            "placement_categories": {
-                "first_day": len(placed), "extension": 0, "terminated": 0,
-                "end_soon": 0, "completed": 0, "rebook": 0,
-            },
+            "submitted_count": sum(submitted["counts"][k] for k in (
+                "internally_submitted", "externally_submitted", "client_feedback",
+                "interview", "offer", "rejected",
+            )),
+            "submitted_categories": submitted["counts"],
+            "onboarding_count": onboarding["counts"]["all"],
+            "onboarding_categories": onboarding["counts"],
+            "placement_count": placement["counts"]["all"],
+            "placement_categories": placement["counts"],
         },
         "task_groups": [],
         "ai_recommendations": [],
@@ -362,6 +355,123 @@ def update_job(job_id: str, body: JobIn, db: Session = Depends(get_db), auth: Au
     db.refresh(j)
     count = db.query(Submission).filter(Submission.job_id == j.id).count()
     return {**_job_dict(db, j, {j.id: count}), "organization_id": org}
+
+
+# ---- deal sheet (the expanded job card + Matching Jobs submit panel) ----
+
+_TARGET_GM_DEFAULT = 20.0
+
+
+def _job_bill_rate(j: Job) -> float:
+    try:
+        return float(j.pay_rate) if j.pay_rate else 80.0
+    except ValueError:
+        return 80.0
+
+
+def _deal_math(br: float, hours: float, w2: float, ot_rate: float, ot_hours: float,
+               lodging: float, meals: float, on_call: float = 0.0,
+               call_back: float = 0.0, add_bonus: float = 0.0) -> dict:
+    """Weekly deal math — mirrors the frontend mock's computeDealResult so the
+    jobs list and the expanded deal sheet always show the same numbers."""
+    weekly_bill = br * hours
+    weekly_w2 = w2 * hours
+    weekly_ot = ot_rate * ot_hours
+    weekly_lodging = lodging * 7
+    weekly_meals = meals * 7
+    gross_pay = weekly_w2 + weekly_ot + weekly_lodging + weekly_meals + on_call + call_back + add_bonus
+    gross_profit = weekly_bill - gross_pay
+    gm = (gross_profit / weekly_bill * 100) if weekly_bill > 0 else 0.0
+    take_home = round(weekly_w2 * 0.78 + weekly_lodging + weekly_meals)
+    return {
+        "weekly_bill": round(weekly_bill),
+        "weekly_w2": round(weekly_w2),
+        "weekly_ot": round(weekly_ot),
+        "weekly_lodging": round(weekly_lodging),
+        "weekly_meals": round(weekly_meals),
+        "weekly_travel": round(weekly_lodging + weekly_meals),
+        "weekly_on_call": round(on_call),
+        "weekly_call_back": round(call_back),
+        "additional_bonus": round(add_bonus),
+        "weekly_gross_pay": round(gross_pay),
+        "gross_profit": round(gross_profit),
+        "actual_gm": round(gm, 1),
+        "target_gm": _TARGET_GM_DEFAULT,
+        "achieved": gm >= _TARGET_GM_DEFAULT,
+        "errors": [],
+        "warnings": [],
+        "take_home": take_home,
+    }
+
+
+@router.get("/jobs/{job_id}/deal-sheet")
+def job_deal_sheet(job_id: str, db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
+    org = org_scope(auth)
+    j = _get_org_job(db, org, job_id)
+    t = _job_deal_terms(db, j)
+    client, hours, br = t["client"], t["hours"], t["br"]
+    lodging_max, meals_max = t["lodging"], t["meals"]
+    rec_w2, ot_rate = t["w2"], t["ot_rate"]
+    recommended = _deal_math(br, hours, rec_w2, ot_rate, 0, lodging_max, meals_max)
+    location = ", ".join(p for p in (j.city, j.state) if p)
+    return {
+        "job_id": j.id,
+        "title": j.title,
+        "client": client.name if client else None,
+        "location": location or None,
+        "state": j.state or "CA",
+        "profession": j.discipline or None,
+        "specialty": j.discipline or None,
+        "employment_type": "travel",
+        "shift": None,
+        "shift_time": None,
+        "guaranteed_hours": hours,
+        "bill_rate": br,
+        "weekly_pay": recommended["weekly_gross_pay"],
+        "min_wage": 8,
+        "minimum_w2": 0,
+        "orientation_hours_default": 0,
+        "initial_orientation_hours": 0,
+        "orientation_pay_mode": "w2",
+        "orientation_pay_rate": None,
+        "overtime_rule": "weekly_40",
+        "gsa_lodging_max": lodging_max,
+        "gsa_meals_max": meals_max,
+        "gsa_area": "GSA Standard CONUS",
+        "ot_multiplier": 1.5,
+        "target_gm": _TARGET_GM_DEFAULT,
+        "recommended_w2": rec_w2,
+        "recommended_result": recommended,
+        "initial_w2": rec_w2,
+        "initial_ot_hours": 0,
+        "initial_ot_rate": ot_rate,
+        "initial_lodging": lodging_max,
+        "initial_meals": meals_max,
+    }
+
+
+class DealCalcIn(BaseModel):
+    w2_hourly: float | None = None
+    ot_rate: float | None = None
+    ot_hours: float | None = None
+    lodging_day: float | None = None
+    meals_day: float | None = None
+    on_call: float | None = None
+    call_back: float | None = None
+    additional_bonus: float | None = None
+    bonus_note: str | None = None
+
+
+@router.post("/jobs/{job_id}/deal-sheet/calculate")
+def job_deal_sheet_calculate(job_id: str, body: DealCalcIn, db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
+    org = org_scope(auth)
+    j = _get_org_job(db, org, job_id)
+    return _deal_math(
+        _job_bill_rate(j), 36.0,
+        body.w2_hourly or 0, body.ot_rate or 0, body.ot_hours or 0,
+        body.lodging_day or 0, body.meals_day or 0,
+        body.on_call or 0, body.call_back or 0, body.additional_bonus or 0,
+    )
 
 
 # -------------------- candidates --------------------
@@ -681,14 +791,15 @@ def update_candidate(candidate_id: str, body: CandidateIn, db: Session = Depends
 
 
 def _stage_for(status: str) -> str:
-    return {
-        "submitted": "NEW",
-        "screening": "SUBMITTED",
-        "interviewing": "INTERVIEW",
-        "offer": "OFFER",
-        "placed": "PLACED",
-        "rejected": "REJECTED",
-    }.get(status, "NEW")
+    """Backend status → the frontend's pipeline stage.
+
+    Compat-written rows store the frontend stage code itself (NEW / REVIEW /
+    APPROVED / FEEDBACK / INTERVIEW / OFFER / PLACED / REJECTED); rows written
+    by the canonical /org router or the seed carry the legacy lowercase
+    vocabulary and are mapped here."""
+    if status in _FRONT_STAGES:
+        return status
+    return _LEGACY_STAGE.get(status, "NEW")
 
 
 # ---- candidate auxiliary reads (profile tabs render empty until the data
@@ -753,28 +864,108 @@ def candidate_contact_log_create(candidate_id: str, body: ContactLogIn, db: Sess
 def candidate_activities(candidate_id: str, db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
     org = org_scope(auth)
     c = _get_org_candidate(db, org, candidate_id)
-    return {
-        "items": [
-            {
-                "id": f"ca-{c.id}-created",
-                "type": "candidate_created",
-                "title": "Candidate created",
-                "description": f"{c.discipline or '—'} • {c.specialty or '—'} • {c.city or '—'}",
-                "user_name": _recruiter_name(db, c.created_by_id) or "—",
+    items = [
+        {
+            "id": f"ca-{c.id}-created",
+            "type": "candidate_created",
+            "title": "Candidate created",
+            "description": f"{c.discipline or '—'} • {c.specialty or '—'} • {c.city or '—'}",
+            "user_name": _recruiter_name(db, c.created_by_id) or "—",
+            "user_role": None,
+            "created_at": _iso(c.created_at),
+            "submission_id": None,
+            "internal_job_id": None,
+        }
+    ]
+    # Chronological tail: every submission of this candidate and the notes on
+    # its timeline (the profile renders the `submission_note` type itself).
+    subs = (
+        db.query(Submission)
+        .filter(Submission.organization_id == org, Submission.candidate_id == c.id)
+        .order_by(Submission.created_at.asc())
+        .all()
+    )
+    pending: list[tuple[float, dict]] = []
+    for s in subs:
+        job = db.get(Job, s.job_id)
+        client = db.get(Client, job.client_id) if job and job.client_id else None
+        internal_id = None
+        if job and job.source_job_id and job.source_job_id.isdigit():
+            internal_id = int(job.source_job_id)
+        if s.status != "withdrawn":
+            pending.append((_ts(s.created_at), {
+                "id": f"ca-{c.id}-sub-{s.id}",
+                "type": "candidate_submitted",
+                "title": "Candidate submitted",
+                "description": f"{job.title if job else '—'} — {client.name if client else '—'}",
+                "user_name": _recruiter_name(db, s.recruiter_id),
                 "user_role": None,
-                "created_at": _iso(c.created_at),
-                "submission_id": None,
-                "internal_job_id": None,
-            }
-        ]
-    }
+                "created_at": _iso(s.created_at),
+                "submission_id": s.id,
+                "internal_job_id": internal_id,
+                "latest_stage": _stage_for(s.status),
+            }))
+        for n in _notes_of(s):
+            pending.append((_ts(n.get("created_at")) or _ts(s.created_at), {
+                "id": n.get("id"),
+                "type": "submission_note",
+                "title": "Submission activity",
+                "description": n.get("note"),
+                "user_name": n.get("user_name"),
+                "user_role": n.get("user_role"),
+                "created_at": n.get("created_at"),
+                "submission_id": s.id,
+                "internal_job_id": internal_id,
+                "latest_stage": _stage_for(s.status),
+                "note_type": n.get("note_type"),
+                "important": bool(n.get("important")),
+            }))
+    pending.sort(key=lambda pair: pair[0])
+    items.extend(entry for _, entry in pending)
+    return {"items": items}
+
+
+@router.patch("/candidates/{candidate_id}/activities/{activity_id}/important")
+def candidate_activity_important(candidate_id: str, activity_id: str, body: ImportantIn,
+                                db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
+    """Star / unstar a timeline note (the profile header lists the starred ones)."""
+    org = org_scope(auth)
+    _get_org_candidate(db, org, candidate_id)
+    subs = db.query(Submission).filter(Submission.organization_id == org, Submission.candidate_id == candidate_id).all()
+    for s in subs:
+        notes = _notes_of(s)
+        hit = next((n for n in notes if n.get("id") == activity_id), None)
+        if hit is None:
+            continue
+        hit["important"] = bool(body.important)
+        m = _meta_of(s)
+        m["activity_notes"] = notes
+        s.meta = m
+        db.commit()
+        return {"id": activity_id, "important": bool(body.important)}
+    raise HTTPException(404, "Activity not found")
 
 
 @router.get("/candidates/{candidate_id}/important-activities")
 def candidate_important_activities(candidate_id: str, db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
     org = org_scope(auth)
     _get_org_candidate(db, org, candidate_id)
-    return {"items": []}
+    items = []
+    subs = db.query(Submission).filter(Submission.organization_id == org, Submission.candidate_id == candidate_id).all()
+    for s in subs:
+        for n in _notes_of(s):
+            if n.get("important"):
+                items.append({
+                    "id": n.get("id"), "type": "submission_note", "title": "Submission activity",
+                    "description": n.get("note"), "user_name": n.get("user_name"),
+                    "user_role": n.get("user_role"), "created_at": n.get("created_at"),
+                    "submission_id": s.id, "important": True, "note_type": n.get("note_type"),
+                })
+    return {"items": items}
+
+
+class ImportantIn(BaseModel):
+    important: bool = True
 
 
 @router.get("/candidates/{candidate_id}/submittal-data")
@@ -960,6 +1151,209 @@ def candidate_matching_jobs(candidate_id: str, db: Session = Depends(get_db), au
 
 # -------------------- submissions --------------------
 
+# ---- submission workflow state ----
+# The stage lives in Submission.status using the frontend's pipeline vocabulary
+# (NEW → REVIEW → APPROVED → FEEDBACK → INTERVIEW → OFFER → PLACED / REJECTED).
+# Everything the workflow needs beyond that column — timeline notes, the
+# deal-sheet snapshot + its audit trail, onboarding / placement / extension
+# flags — lives in Submission.meta (JSON, nullable: older rows read lazily).
+
+_FRONT_STAGES = ("NEW", "REVIEW", "APPROVED", "FEEDBACK", "INTERVIEW", "OFFER", "PLACED", "REJECTED")
+_LEGACY_STAGE = {
+    "submitted": "NEW",
+    "screening": "REVIEW",
+    "interviewing": "INTERVIEW",
+    "offer": "OFFER",
+    "placed": "PLACED",
+    "rejected": "REJECTED",
+}
+_STAGE_LABELS = {
+    "NEW": "Internally Submitted",
+    "REVIEW": "Internally Submitted",
+    "APPROVED": "Externally Submitted",
+    "FEEDBACK": "Client Feedback",
+    "INTERVIEW": "Interview",
+    "OFFER": "Offer",
+    "PLACED": "Placed",
+    "REJECTED": "Rejected",
+}
+# Who sees the WHOLE org's submissions on the stage lists; a recruiter sees
+# only rows they own (candidate owner or submitting recruiter).
+_MANAGEMENT_ROLES = {"admin", "manager", "owner"}
+_CLIENT_TRACK = ("REVIEW", "APPROVED", "FEEDBACK", "INTERVIEW", "OFFER")
+_OFFER_MOVE = re.compile(r"→\s*Offer\s*$")
+_ONBOARDING_STAGES = ("started_onboarding", "bg_drug", "license_verification", "not_responding", "start_delayed", "ready_to_start")
+_PLACEMENT_STAGES = ("first_day", "extension", "terminated", "end_soon", "completed", "rebook")
+_DEFAULT_PACKET_SECTIONS = [
+    "Cover sheet", "Highlight", "Resume", "Skill checklist", "References",
+    "License", "Certificate", "Covid card", "Driving license",
+]
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _parse_dt(value) -> datetime | None:
+    """datetime | ISO-ish string → aware datetime (naive values read as UTC)."""
+    if not value:
+        return None
+    try:
+        dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _ts(value) -> float:
+    dt = _parse_dt(value)
+    return dt.timestamp() if dt else 0.0
+
+
+def _days_since(value) -> float | None:
+    dt = _parse_dt(value)
+    return (_now() - dt).total_seconds() / 86400 if dt else None
+
+
+def _csv(v: str | None) -> list[str]:
+    return [x.strip() for x in (v or "").split(",") if x.strip()]
+
+
+def _jn(n: float) -> str:
+    """Number the way JS prints it (5, not 5.0)."""
+    return str(int(n)) if float(n).is_integer() else str(n)
+
+
+def _client_ref_id(name: str | None) -> str | None:
+    """Deterministic 7-digit VMS id under the client name (mirrors the mock)."""
+    if not (name or "").strip():
+        return None
+    h = 0
+    for ch in name.strip():
+        h = (h * 31 + ord(ch)) % 9000000
+    return str(1000000 + h)
+
+
+def _job_deal_terms(db: Session, j: Job) -> dict:
+    """The numbers a job's deal sheet opens with — ONE source for the expanded
+    job card and for the snapshot frozen on a submission."""
+    client = db.get(Client, j.client_id) if j.client_id else None
+    hours, br = 36.0, _job_bill_rate(j)
+    lodging_max, meals_max = 110.0, 76.0
+    weekly_bill = br * hours
+    stipend_weekly = (lodging_max + meals_max) * 7
+    rec_w2 = max(8.0, round(((weekly_bill * (1 - _TARGET_GM_DEFAULT / 100) - stipend_weekly) / max(hours, 1)) * 100) / 100)
+    ot_rate = round(rec_w2 * 1.5 * 100) / 100
+    return {"client": client, "hours": hours, "br": br, "lodging": lodging_max,
+            "meals": meals_max, "w2": rec_w2, "ot_rate": ot_rate}
+
+
+def _deal_snapshot(db: Session, job: Job | None) -> dict | None:
+    """DealSheetSnapshot shape (see mock-db.ts) built from the job's defaults."""
+    if job is None:
+        return None
+    t = _job_deal_terms(db, job)
+    r = _deal_math(t["br"], t["hours"], t["w2"], t["ot_rate"], 0, t["lodging"], t["meals"])
+    return {
+        "bill_rate": t["br"],
+        "guaranteed_hours": t["hours"],
+        "w2_hourly": t["w2"],
+        "ot_rate": t["ot_rate"],
+        "ot_hours": 0,
+        "lodging_day": t["lodging"],
+        "meals_day": t["meals"],
+        "on_call_rate": 0,
+        "additional_bonus": 0,
+        "bonus_note": None,
+        "orientation_hours": 0,
+        "orientation_pay_rate": None,
+        "orientation_pay_mode": "w2",
+        "weekly_w2": r["weekly_w2"],
+        "weekly_travel": r["weekly_travel"],
+        "weekly_gross_pay": r["weekly_gross_pay"],
+        "gross_profit": r["gross_profit"],
+        "actual_gm": r["actual_gm"],
+        "target_gm": r["target_gm"],
+        "take_home": r["take_home"],
+    }
+
+
+def _get_org_submission(db: Session, org: str, submission_id: str) -> Submission:
+    s = db.query(Submission).filter(
+        Submission.id == submission_id, Submission.organization_id == org,
+    ).first()
+    if s is None:
+        raise HTTPException(404, "Submission not found")
+    return s
+
+
+def _meta_of(s: Submission) -> dict:
+    return dict(s.meta or {})
+
+
+def _notes_of(s: Submission) -> list[dict]:
+    return list(_meta_of(s).get("activity_notes") or [])
+
+
+def _actor(db: Session, auth: AuthContext) -> tuple[str, str]:
+    name = _recruiter_name(db, auth.user_id) or auth.email
+    role = auth.role if auth.role in ("recruiter", "manager", "admin") else "admin"
+    return name, role
+
+
+def _log(db: Session, auth: AuthContext, s: Submission, note: str, note_type: str | None = None,
+         kind: str = "submission.note", important: bool | None = None) -> None:
+    """Append a timeline note to the submission (meta JSON — note text can exceed
+    Activity.summary's 400 chars) + an org Activity row for the audit trail."""
+    name, role = _actor(db, auth)
+    entry = {"id": uuid4().hex, "note": note, "user_name": name, "user_role": role,
+             "created_at": _now().isoformat()}
+    if note_type:
+        entry["note_type"] = note_type
+    if important is not None:
+        entry["important"] = bool(important)
+    m = _meta_of(s)
+    m["activity_notes"] = [*(m.get("activity_notes") or []), entry]
+    s.meta = m
+    activity_meta = {"submission_id": s.id, "candidate_id": s.candidate_id, "job_id": s.job_id}
+    if note_type:
+        activity_meta["note_type"] = note_type
+    db.add(Activity(organization_id=s.organization_id, actor_id=auth.user_id, kind=kind,
+                    summary=note[:400], meta=activity_meta))
+
+
+def _sync_candidate_status(db: Session, cand: Candidate | None) -> None:
+    """placed ⇄ not placed follows the submissions; other statuses are untouched."""
+    if cand is None:
+        return
+    subs = db.query(Submission).filter(
+        Submission.organization_id == cand.organization_id, Submission.candidate_id == cand.id,
+    ).all()
+    placed = any(s.status != "withdrawn" and _stage_for(s.status) == "PLACED" for s in subs)
+    if placed:
+        cand.status = "placed"
+    elif cand.status == "placed":
+        cand.status = "submitted"
+
+
+def _close_other_submissions(db: Session, auth: AuthContext, s: Submission) -> None:
+    """The candidate is off the market — their other active rows auto-close."""
+    others = db.query(Submission).filter(
+        Submission.organization_id == s.organization_id,
+        Submission.candidate_id == s.candidate_id,
+        Submission.id != s.id,
+    ).all()
+    for o in others:
+        if o.status == "withdrawn" or _stage_for(o.status) == "PLACED":
+            continue
+        m = _meta_of(o)
+        m["withdrawn_from_stage"] = _stage_for(o.status)
+        o.meta = m
+        o.status = "withdrawn"
+        _log(db, auth, o, "Candidate accepted another offer — Account Manager will update the client.",
+             kind="submission.withdrawn")
+
+
 def _submission_dict(db: Session, s: Submission) -> dict:
     cand = db.get(Candidate, s.candidate_id)
     job = db.get(Job, s.job_id)
@@ -968,29 +1362,390 @@ def _submission_dict(db: Session, s: Submission) -> dict:
         internal_id: int | None = int(job.source_job_id) if job and job.source_job_id else None
     except ValueError:
         internal_id = None
+    m = _meta_of(s)
+    notes = list(m.get("activity_notes") or [])
+    stage = _stage_for(s.status)
+    if s.status == "withdrawn":
+        stage = m.get("withdrawn_from_stage") or stage
+    extension_status = m.get("extension_status") or "none"
     return {
         "id": s.id,
         "candidate_id": s.candidate_id,
         "job_id": s.job_id,
         "internal_job_id": internal_id,
-        "stage": _stage_for(s.status),
-        "status": "rejected" if s.status == "rejected" else "active",
+        "stage": stage,
+        "status": "withdrawn" if s.status == "withdrawn" else "active",
         "notes": s.notes or None,
-        "activity_notes": [],
-        "deal_sheet": None,
-        "last_activity_at": _iso(s.updated_at),
+        "activity_notes": notes,
+        # snapshot frozen at submit time; rows older than the column read the
+        # job's current defaults instead
+        "deal_sheet": m.get("deal_sheet") or _deal_snapshot(db, job),
+        "deal_sheet_saved_by": m.get("deal_sheet_saved_by"),
+        "deal_sheet_saved_at": m.get("deal_sheet_saved_at"),
+        "deal_sheet_changes": list(m.get("deal_sheet_changes") or []),
+        "last_activity_at": notes[-1]["created_at"] if notes else _iso(s.updated_at),
         "created_at": _iso(s.created_at),
         "updated_at": _iso(s.updated_at),
         "candidate_name": f"{cand.first_name} {cand.last_name}" if cand else None,
-        "candidate_specialty": cand.specialty or None if cand else None,
+        "candidate_specialty": (cand.specialty or None) if cand else None,
         "candidate_location": ", ".join(p for p in ((cand.city if cand else ""), (cand.state if cand else "")) if p) or None,
         "job_title": job.title if job else None,
         "client": client.name if client else None,
         "facility": client.name if client else None,
-        "profession": job.discipline or None if job else None,
+        "profession": (job.discipline or None) if job else None,
         "specialty": None,
         "job_location": ", ".join(p for p in ((job.city if job else ""), (job.state if job else "")) if p) or None,
+        "start_date": m.get("start_date"),
+        "end_date": m.get("end_date"),
+        "onboarding_stage": m.get("onboarding_stage"),
+        "compliance_pct": m.get("compliance_pct", 0),
+        "fdi_status": m.get("fdi_status", "not_received"),
+        "placement_stage": m.get("placement_stage"),
+        "placement_ended_at": m.get("placement_ended_at"),
+        "extension_status": extension_status,
+        "extension_requested": extension_status != "none",
+        "change_requested": bool(m.get("change_requested")),
+        "packet_file_name": m.get("packet_file_name"),
+        # a recruiter-updated packet is a browser object URL — it dies with the
+        # tab, so the server never hands one out
+        "packet_url": None,
     }
+
+
+def _category(stage: str) -> str:
+    return {
+        "NEW": "internally_submitted",
+        "REVIEW": "internally_submitted",
+        "APPROVED": "externally_submitted",
+        "FEEDBACK": "client_feedback",
+        "INTERVIEW": "interview",
+        "OFFER": "offer",
+        "REJECTED": "rejected",
+    }.get(stage, "internally_submitted")
+
+
+def _client_responded(stage: str, notes: list[dict]) -> bool:
+    """Newest note mentions the client and is ≤ 2 days old (inferred — no API)."""
+    last = notes[-1] if notes else None
+    if not last or stage not in _CLIENT_TRACK:
+        return False
+    age = _days_since(last.get("created_at"))
+    return age is not None and age <= 2 and "client" in (last.get("note") or "").lower()
+
+
+def _submission_row(db: Session, s: Submission) -> dict:
+    """SubmissionListItem shape — the stage-list row with its joined fields."""
+    d = _submission_dict(db, s)
+    cand = db.get(Candidate, s.candidate_id)
+    pdata = dict(cand.profile_data or {}) if cand else {}
+    notes = d["activity_notes"]
+    age = _days_since(s.created_at)
+    responded = _client_responded(d["stage"], notes)
+    offer_moves = [n["created_at"] for n in notes if _OFFER_MOVE.search(str(n.get("note") or ""))]
+    d.update({
+        "category": _category(d["stage"]),
+        "status": "client_responded" if responded else ("new" if age is not None and age < 1 else "follow_up"),
+        "client_responded": responded,
+        "age_days": int(age or 0),
+        "profession": (cand.discipline or None) if cand else d["profession"],
+        "email": (cand.email or None) if cand else None,
+        "phone": (cand.phone or None) if cand else None,
+        "state": (cand.state or None) if cand else None,
+        "source": pdata.get("source"),
+        "availability": pdata.get("availability"),
+        "assigned_recruiter_id": cand.recruiter_id if cand else None,
+        "assigned_recruiter_name": _recruiter_name(db, cand.recruiter_id) if cand and cand.recruiter_id else None,
+        "in_funnel": bool(cand) and cand.status not in ("placed", "archived"),
+        "client_id": _client_ref_id(d["client"]),
+        "job_zipcode": None,
+        "offer_entered_at": offer_moves[-1] if offer_moves else (d["last_activity_at"] or d["created_at"]),
+    })
+    return d
+
+
+class ListParams:
+    """Query params shared by the stage-list pages (Submitted / Onboarding /
+    Placement) — the set submitted-list.tsx and its siblings send."""
+
+    def __init__(
+        self,
+        category: str | None = None,
+        q: str | None = None,
+        profession: str | None = None,
+        specialty: str | None = None,
+        state: str | None = None,
+        client: str | None = None,
+        source: str | None = None,
+        availability: str | None = None,
+        sort_by: str | None = None,
+        sort_order: str | None = None,
+        page: int = 1,
+        page_size: int = 20,
+        team: str | None = None,
+        recruiter_id: str | None = None,
+        day: str | None = None,
+        offer_age: str | None = None,
+    ) -> None:
+        self.category = category
+        self.q = q
+        self.profession = profession
+        self.specialty = specialty
+        self.state = state
+        self.client = client
+        self.source = source
+        self.availability = availability
+        self.sort_by = sort_by
+        self.sort_order = sort_order
+        self.page = page
+        self.page_size = page_size
+        # `team` is accepted but NOT trusted: scope comes from the JWT role
+        self.team = team
+        self.recruiter_id = recruiter_id
+        self.day = day
+        self.offer_age = offer_age
+
+
+def _submission_pool(db: Session, auth: AuthContext, p: ListParams) -> list[Submission]:
+    org = org_scope(auth)
+    query = (
+        db.query(Submission)
+        .join(Candidate, Candidate.id == Submission.candidate_id)
+        .filter(Submission.organization_id == org)
+    )
+    if auth.role in _MANAGEMENT_ROLES:
+        if p.recruiter_id:
+            query = query.filter(
+                or_(Candidate.recruiter_id == p.recruiter_id, Submission.recruiter_id == p.recruiter_id)
+            )
+    else:
+        query = query.filter(
+            or_(Candidate.recruiter_id == auth.user_id, Submission.recruiter_id == auth.user_id)
+        )
+    return query.order_by(Submission.created_at.desc()).all()
+
+
+def _apply_filters(items: list[dict], p: ListParams) -> list[dict]:
+    clients = [c.lower() for c in _csv(p.client)]
+    if clients:
+        items = [x for x in items if any(c in (x.get("client") or "").lower() for c in clients)]
+    if p.q:
+        q = p.q.lower()
+        items = [
+            x for x in items
+            if q in (x.get("candidate_name") or "").lower()
+            or q in (x.get("job_title") or "").lower()
+            or q in (x.get("client") or "").lower()
+            or q in (x.get("candidate_specialty") or "").lower()
+        ]
+    professions = _csv(p.profession)
+    if professions:
+        items = [x for x in items if (x.get("profession") or "") in professions]
+    specialties = [v.lower() for v in _csv(p.specialty)]
+    if specialties:
+        items = [x for x in items if any(v in (x.get("candidate_specialty") or "").lower() for v in specialties)]
+    states = [v.upper() for v in _csv(p.state)]
+    if states:
+        items = [x for x in items if (x.get("state") or "").upper() in states]
+    sources = [v.lower() for v in _csv(p.source)]
+    if sources:
+        items = [x for x in items if (x.get("source") or "").lower() in sources]
+    availabilities = [v.lower() for v in _csv(p.availability)]
+    if availabilities:
+        items = [x for x in items if (x.get("availability") or "").lower() in availabilities]
+    return items
+
+
+def _sort_key(field: str):
+    keys = {
+        "name": lambda x: (x.get("candidate_name") or "").lower(),
+        "submitted": lambda x: _ts(x.get("created_at")),
+        "last_activity": lambda x: _ts(x.get("last_activity_at") or x.get("created_at")),
+        "gm": lambda x: x.get("gm_hr") or 0,
+        "start": lambda x: _ts(x.get("start_date")),
+        "end": lambda x: _ts(x.get("end_date")) or _ts("9999-12-31"),
+        "due": lambda x: _ts(x.get("due_date")),
+        "compliance": lambda x: x.get("compliance_pct") or 0,
+    }
+    return keys.get(field)
+
+
+def _sort_page(items: list[dict], p: ListParams, default: str) -> list[dict]:
+    """desc (the pages' default) = newest / largest first."""
+    key = _sort_key(p.sort_by) if p.sort_by else None
+    field = p.sort_by if key else default
+    return sorted(items, key=_sort_key(field), reverse=p.sort_order != "asc")
+
+
+def _page(items: list[dict], p: ListParams) -> dict:
+    page_size = max(1, min(int(p.page_size or 20), 100))
+    page = max(1, int(p.page or 1))
+    start = (page - 1) * page_size
+    return {"items": items[start:start + page_size], "total": len(items), "page": page, "page_size": page_size}
+
+
+def _filter_options(db: Session, org: str, rows: list[dict]) -> dict:
+    def uniq(values) -> list[str]:
+        return sorted({v for v in values if v})
+
+    clients = sorted({name for (name,) in db.query(Client.name).filter(Client.organization_id == org)})
+    return {
+        "professions": uniq(x.get("profession") for x in rows),
+        "specialties": uniq(x.get("candidate_specialty") for x in rows),
+        "states": uniq(x.get("state") for x in rows),
+        "clients": clients,
+    }
+
+
+def _count_by(rows: list[dict], field: str, categories) -> dict:
+    counts = {"all": len(rows)}
+    for cat in categories:
+        counts[cat] = sum(1 for x in rows if x.get(field) == cat)
+    return counts
+
+
+def _day_target(day: str) -> str:
+    offset = timedelta(days=1) if day == "yesterday" else timedelta()
+    return (_now() - offset).date().isoformat()
+
+
+def _utc_day(value) -> str | None:
+    dt = _parse_dt(value)
+    return dt.astimezone(timezone.utc).date().isoformat() if dt else None
+
+
+@router.get("/submissions/submitted-list")
+def submissions_submitted_list(p: ListParams = Depends(), db: Session = Depends(get_db),
+                               auth: AuthContext = Depends(require_auth)) -> dict:
+    """The Submitted page — active, not-yet-placed submissions, staged + counted."""
+    org = org_scope(auth)
+    rows = [
+        _submission_row(db, s)
+        for s in _submission_pool(db, auth, p)
+        if s.status != "withdrawn" and _stage_for(s.status) != "PLACED"
+    ]
+    if p.day in ("today", "yesterday"):
+        target = _day_target(p.day)
+        rows = [
+            x for x in rows
+            if _utc_day(x["offer_entered_at"] if x["category"] == "offer" else x["created_at"]) == target
+        ]
+    counts = _count_by(rows, "category", (
+        "internally_submitted", "externally_submitted", "client_feedback", "interview", "offer", "rejected",
+    ))
+    counts["all"] -= counts["rejected"]
+    options = _filter_options(db, org, rows)
+
+    items = rows
+    if p.category and p.category != "all":
+        items = [x for x in items if x["category"] == p.category]
+    else:
+        # "all" excludes rejected — it only shows under its own chip
+        items = [x for x in items if x["category"] != "rejected"]
+    if p.offer_age in ("fresh", "stale"):
+        def fresh(x: dict) -> bool:
+            at = _parse_dt(x["offer_entered_at"])
+            return bool(at) and (_now() - at).total_seconds() / 3600 < 24
+        items = [x for x in items if fresh(x) == (p.offer_age == "fresh")]
+    items = _sort_page(_apply_filters(items, p), p, "submitted")
+    return {**_page(items, p), "counts": counts, "filter_options": options}
+
+
+@router.get("/submissions/onboarding-list")
+def submissions_onboarding_list(p: ListParams = Depends(), db: Session = Depends(get_db),
+                                auth: AuthContext = Depends(require_auth)) -> dict:
+    """The Onboarding page — PLACED with the start date still ahead."""
+    org = org_scope(auth)
+    rows = []
+    for s in _submission_pool(db, auth, p):
+        start = _parse_dt(_meta_of(s).get("start_date"))
+        if s.status == "withdrawn" or _stage_for(s.status) != "PLACED" or start is None or start <= _now():
+            continue
+        x = _submission_row(db, s)
+        m = _meta_of(s)
+        x.update({
+            "onboarding_category": m.get("onboarding_stage") or "started_onboarding",
+            "days_to_start": math.ceil((start - _now()).total_seconds() / 86400),
+            "compliance_pct": m.get("compliance_pct", 0),
+            # compliance docs are due 3 days before the start date
+            "due_date": (start - timedelta(days=3)).date().isoformat(),
+            "fdi_status": m.get("fdi_status") or "not_received",
+        })
+        rows.append(x)
+    if p.day in ("today", "yesterday"):
+        target = _day_target(p.day)
+        rows = [x for x in rows if _utc_day(x["last_activity_at"] or x["created_at"]) == target]
+    counts = _count_by(rows, "onboarding_category", _ONBOARDING_STAGES)
+    options = _filter_options(db, org, rows)
+    items = rows
+    if p.category and p.category != "all":
+        items = [x for x in items if x["onboarding_category"] == p.category]
+    items = _sort_page(_apply_filters(items, p), p, "start")
+    return {**_page(items, p), "counts": counts, "filter_options": options}
+
+
+@router.get("/submissions/placement-list")
+def submissions_placement_list(p: ListParams = Depends(), db: Session = Depends(get_db),
+                               auth: AuthContext = Depends(require_auth)) -> dict:
+    """The Placement page — PLACED and already on assignment."""
+    org = org_scope(auth)
+    rows = []
+    now = _now()
+    for s in _submission_pool(db, auth, p):
+        m = _meta_of(s)
+        start = _parse_dt(m.get("start_date"))
+        if s.status == "withdrawn" or _stage_for(s.status) != "PLACED" or (start and start > now):
+            continue
+        x = _submission_row(db, s)
+        end = _parse_dt(m.get("end_date"))
+        days_to_end = math.ceil((end - now).total_seconds() / 86400) if end else None
+        days_since_start = math.ceil((now - start).total_seconds() / 86400) if start else None
+        # explicit stage when set, otherwise derived from the dates
+        fallback = (
+            "completed" if days_to_end is not None and days_to_end < 0
+            else "end_soon" if days_to_end is not None and days_to_end <= 14
+            else "first_day" if days_since_start is not None and days_since_start <= 7
+            else "rebook"
+        )
+        ds = x["deal_sheet"] or {}
+        hours = float(ds.get("guaranteed_hours") or 0)
+        gm_hr = round(float(ds.get("gross_profit") or 0) / hours, 2) if hours > 0 else None
+        since = _parse_dt(m.get("placement_ended_at") or m.get("end_date"))
+        x.update({
+            "placement_category": m.get("placement_stage") or fallback,
+            "days_to_end": days_to_end,
+            "days_since_start": days_since_start,
+            "gm_hr": gm_hr,
+            "funnel_inactive_days_left": 30 - _days_since(since) if since else None,
+        })
+        rows.append(x)
+    if p.day in ("today", "yesterday"):
+        target = _day_target(p.day)
+        rows = [x for x in rows if _utc_day(x["start_date"]) == target]
+    counts = _count_by(rows, "placement_category", _PLACEMENT_STAGES)
+    options = _filter_options(db, org, rows)
+    items = rows
+    if p.category and p.category != "all":
+        items = [x for x in items if x["placement_category"] == p.category]
+    items = _sort_page(_apply_filters(items, p), p, "gm")
+    with_gm = [x for x in items if x["gm_hr"] is not None]
+    total_gm_hr = round(sum(x["gm_hr"] for x in with_gm), 2) if with_gm else None
+    total_weekly_gm = (
+        round(sum(x["gm_hr"] * float((x["deal_sheet"] or {}).get("guaranteed_hours") or 0) for x in with_gm))
+        if with_gm else None
+    )
+    return {**_page(items, p), "counts": counts, "filter_options": options,
+            "total_gm_hr": total_gm_hr, "total_weekly_gm": total_weekly_gm}
+
+
+@router.get("/submissions/pipeline")
+def submissions_pipeline(db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
+    stages = ["NEW", "REVIEW", "APPROVED", "FEEDBACK", "INTERVIEW", "OFFER", "PLACED"]
+    rows = [
+        _submission_dict(db, s)
+        for s in _submission_pool(db, auth, ListParams())
+        if s.status != "withdrawn"
+    ]
+    return {"columns": [{"stage": stage, "items": [r for r in rows if r["stage"] == stage]} for stage in stages]}
 
 
 class SubmissionIn(BaseModel):
@@ -1014,17 +1769,25 @@ def create_submission(body: SubmissionIn, db: Session = Depends(get_db), auth: A
     ).first()
     if existing:
         raise HTTPException(409, "Already submitted")
+    name, _ = _actor(db, auth)
     s = Submission(
         organization_id=org,
         candidate_id=cand.id,
         job_id=job.id,
         recruiter_id=auth.user_id,
-        status="submitted",
+        status="NEW",
+        # the deal sheet is FROZEN as it stands at submit time (audit trail starts empty)
+        meta={
+            "deal_sheet": _deal_snapshot(db, job),
+            "deal_sheet_saved_by": name,
+            "deal_sheet_saved_at": _now().isoformat(),
+            "deal_sheet_changes": [],
+        },
     )
     db.add(s)
     db.flush()
-    db.add(Activity(organization_id=org, actor_id=auth.user_id, kind="submission.created",
-                    summary=f"{cand.first_name} {cand.last_name} submitted to {job.title}"))
+    _log(db, auth, s, "Submitted candidate to job — profile shared for submittal review.", kind="submission.created")
+    _sync_candidate_status(db, cand)
     db.commit()
     db.refresh(s)
     return _submission_dict(db, s)
@@ -1052,6 +1815,298 @@ def list_submissions(
             continue
         items.append(_submission_dict(db, s))
     return {"items": items, "total": len(items), "page": 1, "page_size": 50}
+
+
+# ---- submission actions (the row menu + expanded panel in submitted-list.tsx) ----
+
+
+def _finish(db: Session, s: Submission) -> dict:
+    _sync_candidate_status(db, db.get(Candidate, s.candidate_id))
+    db.commit()
+    db.refresh(s)
+    return _submission_dict(db, s)
+
+
+@router.get("/submissions/{submission_id}")
+def get_submission(submission_id: str, db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
+    return _submission_dict(db, _get_org_submission(db, org_scope(auth), submission_id))
+
+
+class StageIn(BaseModel):
+    stage: str
+
+
+@router.patch("/submissions/{submission_id}/stage")
+def submission_update_stage(submission_id: str, body: StageIn, db: Session = Depends(get_db),
+                            auth: AuthContext = Depends(require_auth)) -> dict:
+    s = _get_org_submission(db, org_scope(auth), submission_id)
+    stage = (body.stage or "").strip().upper()
+    if stage not in _FRONT_STAGES:
+        raise HTTPException(400, "Unknown stage")
+    if s.status == "withdrawn":
+        raise HTTPException(400, "Submission withdrawn")
+    old = _stage_for(s.status)
+    if stage != old:
+        s.status = stage
+        _log(db, auth, s, f"Stage moved: {_STAGE_LABELS[old]} → {_STAGE_LABELS[stage]}", kind="submission.moved")
+        if stage == "PLACED":
+            _close_other_submissions(db, auth, s)
+        return _finish(db, s)
+    return _submission_dict(db, s)
+
+
+class NoteIn(BaseModel):
+    note: str | None = None
+    note_type: str | None = None
+    important: bool | None = None
+
+
+@router.post("/submissions/{submission_id}/notes")
+def submission_add_note(submission_id: str, body: NoteIn, db: Session = Depends(get_db),
+                        auth: AuthContext = Depends(require_auth)) -> dict:
+    s = _get_org_submission(db, org_scope(auth), submission_id)
+    if not (body.note or "").strip():
+        raise HTTPException(400, "Note is required")
+    _log(db, auth, s, body.note.strip(), note_type=body.note_type, important=body.important)
+    if body.note_type == "change_request":
+        m = _meta_of(s)
+        m["change_requested"] = True
+        s.meta = m
+    return _finish(db, s)
+
+
+@router.post("/submissions/{submission_id}/followup")
+def submission_followup(submission_id: str, db: Session = Depends(get_db),
+                        auth: AuthContext = Depends(require_auth)) -> dict:
+    s = _get_org_submission(db, org_scope(auth), submission_id)
+    _log(db, auth, s, "Any update from the client?")
+    return _finish(db, s)
+
+
+class NoteBody(BaseModel):
+    note: str | None = None
+
+
+@router.post("/submissions/{submission_id}/withdraw")
+def submission_withdraw(submission_id: str, body: NoteBody, db: Session = Depends(get_db),
+                        auth: AuthContext = Depends(require_auth)) -> dict:
+    s = _get_org_submission(db, org_scope(auth), submission_id)
+    stage = _stage_for(s.status)
+    start = _parse_dt(_meta_of(s).get("start_date"))
+    onboarding = stage == "PLACED" and start is not None and start > _now()
+    if s.status == "withdrawn":
+        raise HTTPException(400, "Submission already withdrawn")
+    # only started placements are protected — onboarding can back out
+    if stage == "PLACED" and not onboarding:
+        raise HTTPException(400, "Cannot withdraw — candidate already started (placement)")
+    note = (body.note or "").strip()
+    if not note:
+        raise HTTPException(400, "Withdrawal note is required — tell us why you are pulling this back")
+    m = _meta_of(s)
+    m["withdrawn_from_stage"] = stage
+    s.meta = m
+    s.status = "withdrawn"
+    _log(db, auth, s, f"Withdrawal reason: {note}", kind="submission.withdrawn")
+    _log(db, auth, s, "Submission withdrawn — pulled back from the client.", kind="submission.withdrawn")
+    return _finish(db, s)
+
+
+@router.post("/submissions/{submission_id}/accept-offer")
+def submission_accept_offer(submission_id: str, db: Session = Depends(get_db),
+                            auth: AuthContext = Depends(require_auth)) -> dict:
+    s = _get_org_submission(db, org_scope(auth), submission_id)
+    if _stage_for(s.status) != "OFFER" or s.status == "withdrawn":
+        raise HTTPException(400, "Only an OFFER-stage submission can be accepted")
+    start = _now() + timedelta(days=14)
+    m = _meta_of(s)
+    m["start_date"] = start.date().isoformat()
+    m["onboarding_stage"] = "started_onboarding"
+    m.setdefault("placement_stage", "first_day")
+    s.meta = m
+    s.status = "PLACED"
+    _log(db, auth, s, f"Offer accepted — candidate moves to Onboarding (start {start:%b %d, %Y})",
+         note_type="offer_accepted", kind="submission.placed")
+    _close_other_submissions(db, auth, s)
+    return _finish(db, s)
+
+
+@router.post("/submissions/{submission_id}/request-extension")
+def submission_request_extension(submission_id: str, body: NoteBody, db: Session = Depends(get_db),
+                                 auth: AuthContext = Depends(require_auth)) -> dict:
+    s = _get_org_submission(db, org_scope(auth), submission_id)
+    m = _meta_of(s)
+    if s.status == "withdrawn" or _stage_for(s.status) != "PLACED":
+        raise HTTPException(400, "Only placements can request an extension")
+    current = m.get("extension_status") or "none"
+    if current == "requested":
+        raise HTTPException(409, "Extension already requested — waiting for the client to approve")
+    if current == "approved":
+        raise HTTPException(409, "Extension already approved by the client")
+    note = (body.note or "").strip()
+    if not note:
+        raise HTTPException(400, "Note required.")
+    m["extension_status"] = "requested"
+    # the request IS the Extension stage
+    m["placement_stage"] = "extension"
+    s.meta = m
+    _log(db, auth, s, f"Extension requested — {note}", kind="submission.extension_requested")
+    return _finish(db, s)
+
+
+@router.post("/submissions/{submission_id}/ghost")
+def submission_ghost(submission_id: str, db: Session = Depends(get_db),
+                     auth: AuthContext = Depends(require_auth)) -> dict:
+    s = _get_org_submission(db, org_scope(auth), submission_id)
+    if s.status == "withdrawn" or _stage_for(s.status) != "PLACED":
+        raise HTTPException(400, "Only onboarding candidates can be marked ghosted")
+    m = _meta_of(s)
+    m["withdrawn_from_stage"] = "PLACED"
+    s.meta = m
+    s.status = "withdrawn"
+    _log(db, auth, s, "Candidate ghosted — stopped responding during onboarding. Moved to the funnel as Inactive.",
+         kind="submission.withdrawn")
+    return _finish(db, s)
+
+
+class DealSheetIn(BaseModel):
+    w2_hourly: float | None = None
+    ot_rate: float | None = None
+    ot_hours: float | None = None
+    lodging_day: float | None = None
+    meals_day: float | None = None
+    on_call_rate: float | None = None
+    additional_bonus: float | None = None
+    bonus_note: str | None = None
+    orientation_hours: float | None = None
+
+
+def _num(value, fallback) -> float:
+    """JS `Number(x) || fallback` — a missing or 0 input keeps the old value."""
+    try:
+        n = float(value) if value is not None else 0.0
+    except (TypeError, ValueError):
+        n = 0.0
+    return n if n else float(fallback)
+
+
+@router.patch("/submissions/{submission_id}/deal-sheet")
+def submission_update_deal_sheet(submission_id: str, body: DealSheetIn, db: Session = Depends(get_db),
+                                 auth: AuthContext = Depends(require_auth)) -> dict:
+    s = _get_org_submission(db, org_scope(auth), submission_id)
+    m = _meta_of(s)
+    # a row older than the meta column shows the job's current defaults —
+    # edit exactly what the user is looking at, then it becomes the saved sheet
+    job = db.get(Job, s.job_id)
+    old = m.get("deal_sheet") or _deal_snapshot(db, job)
+    if not old:
+        raise HTTPException(400, "No saved deal sheet on this submission")
+    w2 = _num(body.w2_hourly, old["w2_hourly"])
+    ot_rate = _num(body.ot_rate, old["ot_rate"])
+    ot_hours = _num(body.ot_hours, 0)
+    lodging = _num(body.lodging_day, old["lodging_day"])
+    meals = _num(body.meals_day, old["meals_day"])
+    on_call = _num(body.on_call_rate, 0)
+    add_bonus = _num(body.additional_bonus, 0)
+    bonus_note = (body.bonus_note if body.bonus_note is not None else (old.get("bonus_note") or "")).strip()
+    old_orient = max(0.0, float(old.get("orientation_hours") or 0))
+    orient = max(0.0, _num(body.orientation_hours, 0)) if body.orientation_hours is not None else old_orient
+    if add_bonus > 0 and not bonus_note:
+        raise HTTPException(400, "Bonus note required when additional bonus > 0")
+
+    def money(n: float, digits: int = 2) -> str:
+        return f"${n:.{digits}f}"
+
+    diffs: list[str] = []
+    if abs(w2 - old["w2_hourly"]) > 0.001:
+        diffs.append(f"W-2 {money(old['w2_hourly'])} → {money(w2)}/hr")
+    if abs(ot_rate - old["ot_rate"]) > 0.001:
+        diffs.append(f"OT rate {money(old['ot_rate'])} → {money(ot_rate)}/hr")
+    if ot_hours != old["ot_hours"]:
+        diffs.append(f"OT hours {_jn(old['ot_hours'])} → {_jn(ot_hours)}")
+    if abs(lodging - old["lodging_day"]) > 0.001:
+        diffs.append(f"Lodging {money(old['lodging_day'], 0)} → {money(lodging, 0)}/day")
+    if abs(meals - old["meals_day"]) > 0.001:
+        diffs.append(f"M&IE {money(old['meals_day'], 0)} → {money(meals, 0)}/day")
+    if abs(on_call - old.get("on_call_rate", 0)) > 0.001:
+        diffs.append(f"On-call {money(old.get('on_call_rate', 0), 0)} → {money(on_call, 0)}/wk")
+    if abs(add_bonus - old.get("additional_bonus", 0)) > 0.001:
+        diffs.append(f"Bonus {money(old.get('additional_bonus', 0), 0)} → {money(add_bonus, 0)}")
+    if bonus_note != (old.get("bonus_note") or ""):
+        diffs.append("Bonus note updated")
+    if orient != old_orient:
+        diffs.append(f"Orientation hours {_jn(old_orient)} → {_jn(orient)}")
+    if not diffs:
+        raise HTTPException(400, "No changes to save")
+
+    r = _deal_math(old["bill_rate"], old["guaranteed_hours"], w2, ot_rate, ot_hours, lodging, meals,
+                   on_call, 0, add_bonus)
+    name, role = _actor(db, auth)
+    now = _now().isoformat()
+    summary = ", ".join(diffs)
+    m["deal_sheet"] = {
+        **old,
+        "w2_hourly": w2, "ot_rate": ot_rate, "ot_hours": ot_hours, "lodging_day": lodging,
+        "meals_day": meals, "on_call_rate": on_call, "additional_bonus": add_bonus,
+        "bonus_note": bonus_note or None, "orientation_hours": orient,
+        "weekly_w2": r["weekly_w2"], "weekly_travel": r["weekly_travel"],
+        "weekly_gross_pay": r["weekly_gross_pay"], "gross_profit": r["gross_profit"],
+        "actual_gm": r["actual_gm"], "take_home": r["take_home"],
+    }
+    m["deal_sheet_changes"] = [
+        *(m.get("deal_sheet_changes") or []),
+        {"id": uuid4().hex, "user_name": name, "user_role": role, "summary": summary, "created_at": now},
+    ]
+    s.meta = m
+    _log(db, auth, s, f"Deal sheet updated — {summary}", kind="submission.deal_sheet_updated")
+    return _finish(db, s)
+
+
+class PacketIn(BaseModel):
+    file_name: str | None = None
+    url: str | None = None
+
+
+@router.post("/submissions/{submission_id}/update-packet")
+def submission_update_packet(submission_id: str, body: PacketIn, db: Session = Depends(get_db),
+                             auth: AuthContext = Depends(require_auth)) -> dict:
+    s = _get_org_submission(db, org_scope(auth), submission_id)
+    file_name = (body.file_name or "").strip()
+    if not file_name:
+        raise HTTPException(400, "Packet file is required")
+    m = _meta_of(s)
+    m["change_requested"] = False
+    m["packet_file_name"] = file_name
+    # body.url is a browser blob: URL — never persisted
+    s.meta = m
+    _log(db, auth, s, f"Submittal packet updated ({file_name}) — awaiting manager re-review.",
+         note_type="packet_updated", kind="submission.packet_updated")
+    return _finish(db, s)
+
+
+class PacketSectionsIn(BaseModel):
+    sections: list | None = None
+
+
+@router.get("/submissions/{submission_id}/packet-sections")
+def submission_packet_sections(submission_id: str, db: Session = Depends(get_db),
+                               auth: AuthContext = Depends(require_auth)) -> dict:
+    s = _get_org_submission(db, org_scope(auth), submission_id)
+    return {"sections": _meta_of(s).get("packet_sections") or list(_DEFAULT_PACKET_SECTIONS)}
+
+
+@router.put("/submissions/{submission_id}/packet-sections")
+def submission_set_packet_sections(submission_id: str, body: PacketSectionsIn, db: Session = Depends(get_db),
+                                   auth: AuthContext = Depends(require_auth)) -> dict:
+    s = _get_org_submission(db, org_scope(auth), submission_id)
+    sections = body.sections or []
+    if (not sections
+            or any(not isinstance(x, str) or not x.strip() for x in sections)):
+        raise HTTPException(400, "A non-empty sections array is required")
+    m = _meta_of(s)
+    m["packet_sections"] = [x.strip() for x in sections]
+    s.meta = m
+    db.commit()
+    return {"sections": m["packet_sections"]}
 
 
 # -------------------- ancillary stubs (bell, tasks, maintenance, crash) ----
@@ -1106,8 +2161,11 @@ def super_groq_log() -> dict:
 
 
 @router.get("/manager/recruiters")
-def manager_recruiters(auth: AuthContext = Depends(require_auth)) -> dict:
-    return {"items": []}
+def manager_recruiters(db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
+    """The team dropdown — every active user of the org (id + display name)."""
+    org = org_scope(auth)
+    users = db.query(User).filter(User.organization_id == org, User.is_active.is_(True)).order_by(User.first_name).all()
+    return {"items": [{"id": u.id, "name": f"{u.first_name} {u.last_name}"} for u in users]}
 
 
 @router.get("/clients/coversheets")

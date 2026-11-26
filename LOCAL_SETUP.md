@@ -80,3 +80,9 @@ See Profile.
   in-memory SQLite, independent of `dev_local.db`).
 - To reset the demo data: delete `backend/dev_local.db` and re-run the seed
   command.
+- `dev_local.db` is built by `create_all` (seed), NOT by Alembic, and is
+  stamped to the current head (`c3f8a1d62e90`). After a model change, always
+  write the migration — CI runs `alembic upgrade head` on PostgreSQL and
+  fails on drift. On this file only, add the column by hand (or reset +
+  reseed), then `alembic stamp head`; check with `alembic current` (run from
+  `backend/` with `DATABASE_URL=sqlite:///./dev_local.db`).

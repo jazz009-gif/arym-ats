@@ -76,8 +76,10 @@ function AuthedContent({ view }: { view: ViewType }) {
   }, [loading, user, router]);
 
   // Keep the URL in step with in-app navigation between the routed pages.
+  // Reads the live store value (not the render-time closure) so the stale
+  // pre-sync view can't bounce a fresh page load back to another route.
   useEffect(() => {
-    const route = VIEW_ROUTES[storeView];
+    const route = VIEW_ROUTES[useAppStore.getState().view];
     if (route && route !== pathname) router.replace(route);
   }, [storeView, pathname, router]);
 

@@ -40,7 +40,7 @@ import { PacketStructureRail, SubmittalPacketPreview, packetUrlForName } from "@
 // v84 — the packet auto-split engine is REMOVED (the user: "packet ko split
 // mt hi kro q ki tu glt karra h shyd tere se parse nhi hota h") — only the
 // coversheet details type (for the pre-submit preview) is still needed.
-import { type CoversheetDetails } from "@/lib/packet-pdf";
+import { composeSubmittalPreview, type CoversheetDetails } from "@/lib/packet-pdf";
 import { SecureInfoRequestDialog } from "@/components/ats/secure-info-request";
 import { SecureLinkBadge } from "@/components/ats/secure-candidate-form";
 import { listSecureRequests, listenSecureStore, createSecureRequest, secureRequestLink, type SecureRequest, type SecureField } from "@/lib/secure-store";
@@ -1552,6 +1552,79 @@ function submissionJourney(sub: Submission): { label: string; state: "done" | "c
   }));
 }
 
+/** View Packet frame — shows the candidate's merged submittal packet. When no
+ *  static /packets/{slug}.pdf exists (the common case outside the sandbox
+ *  fixtures), the packet is composed on the fly from the live candidate +
+ *  submission data — the same composeSubmittalPreview path the pre-submit
+ *  preview uses. */
+function ViewPacketFrame({ sub, packetUrl, onComposed }: {
+  sub: Submission;
+  packetUrl: string | null;
+  onComposed: (url: string | null) => void;
+}) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    let objectUrl: string | null = null;
+    (async () => {
+      try {
+        const candidate = await apiFetch<Candidate>(`/api/v1/candidates/${sub.candidate_id}`);
+        const details = buildCoversheetDetails(candidate, {
+          client: sub.client || "—",
+          title: sub.job_title || "—",
+          location: sub.job_location || "",
+          state: "",
+        } as unknown as JobListItem);
+        let coversheet: { url: string | null; name: string | null } | null = null;
+        if (sub.client) {
+          try {
+            const r = await apiFetch<{ items: { client: string; file_name: string | null; url: string | null; data_url?: string | null }[] }>("/api/v1/clients/coversheets");
+            const item = (r.items || []).find((i) => i.client === sub.client && (i.data_url || i.url)) || null;
+            if (item) coversheet = { url: item.data_url || item.url, name: item.file_name };
+          } catch {
+            coversheet = null;
+          }
+        }
+        const result = await composeSubmittalPreview({
+          packetUrl,
+          coversheetUrl: coversheet?.url ?? null,
+          coversheetName: coversheet?.name ?? null,
+          details,
+        });
+        if (!alive) {
+          URL.revokeObjectURL(result.url);
+          return;
+        }
+        objectUrl = result.url;
+        setUrl(result.url);
+        onComposed(result.url);
+      } catch {
+        if (alive) setFailed(true);
+      }
+    })();
+    return () => {
+      alive = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      onComposed(null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sub.id, packetUrl]);
+
+  if (url) {
+    return <iframe src={`${url}#view=FitH`} title={`Submittal packet — ${sub.candidate_name}`} className="h-[70vh] w-full rounded-md border border-slate-200" />;
+  }
+  if (failed) {
+    return packetUrl ? (
+      <iframe src={`${packetUrl}#view=FitH`} title={`Submittal packet — ${sub.candidate_name}`} className="h-[70vh] w-full rounded-md border border-slate-200" />
+    ) : (
+      <p className="py-10 text-center text-sm text-slate-500">Packet preview unavailable.</p>
+    );
+  }
+  return <Skeleton className="h-[70vh] w-full" />;
+}
+
 function SubmissionRow({ sub, expanded, onToggle, onChanged }: {
   sub: Submission; expanded: boolean; onToggle: () => void; onChanged: () => void;
 }) {
@@ -1559,6 +1632,7 @@ function SubmissionRow({ sub, expanded, onToggle, onChanged }: {
   const journey = submissionJourney(sub);
   // v77 — View Packet opens the candidate's MERGED submittal packet PDF in-app.
   const [packetOpen, setPacketOpen] = useState(false);
+  const [composedPacketUrl, setComposedPacketUrl] = useState<string | null>(null);
   // v78 — the packet URL honours the recruiter's UPLOADED file (Update Packet
   // overwrites the packet — "naya submittal upload krega aur wo overwrite ho
   // jayega purane packet ke upar") and falls back to the generated one.
@@ -1741,24 +1815,18 @@ function SubmissionRow({ sub, expanded, onToggle, onChanged }: {
           <div className="flex gap-4">
             <PacketStructureRail client={sub.client ?? null} submissionId={sub.id} className="w-56 shrink-0" />
             <div className="min-w-0 flex-1">
-              {packetUrl && (
-                <iframe
-                  src={`${packetUrl}#view=FitH`}
-                  title={`Submittal packet — ${sub.candidate_name}`}
-                  className="h-[70vh] w-full rounded-md border border-slate-200"
-                />
-              )}
+              {packetOpen && <ViewPacketFrame sub={sub} packetUrl={packetUrl} onComposed={setComposedPacketUrl} />}
             </div>
           </div>
           <DialogFooter className="gap-2">
             <Button size="sm" variant="outline" onClick={() => setPacketOpen(false)}>
               Close
             </Button>
-            {packetUrl && (
+            {(composedPacketUrl || packetUrl) && (
               <Button
                 size="sm"
                 className="bg-emerald-600 font-semibold text-white hover:bg-emerald-700"
-                onClick={() => window.open(packetUrl, "_blank", "noopener,noreferrer")}
+                onClick={() => window.open(composedPacketUrl || packetUrl || undefined, "_blank", "noopener,noreferrer")}
               >
                 <FolderOpen className="mr-1 h-3 w-3" /> Open in new tab
               </Button>

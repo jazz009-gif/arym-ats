@@ -240,6 +240,10 @@ class Submission(IdMixin, Base):
     pay_rate: Mapped[str] = mapped_column(String(80), default="")
     bill_rate: Mapped[str] = mapped_column(String(80), default="")
     notes: Mapped[str] = mapped_column(Text, default="")
+    # Frontend workflow state (compat_v1): timeline notes, the deal-sheet
+    # snapshot + its audit trail, onboarding / placement / extension flags.
+    # Nullable — rows written before this column exist keep working.
+    meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class Interview(IdMixin, Base):

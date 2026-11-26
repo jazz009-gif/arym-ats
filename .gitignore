@@ -12,3 +12,6 @@ __pycache__/
 uploads/
 db/custom.db
 backend/*.db
+
+# owner's secrets worksheet — never commit once filled in
+ARYM_Values_Worksheet.md

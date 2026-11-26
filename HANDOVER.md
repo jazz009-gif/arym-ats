@@ -8,7 +8,7 @@
 
 - **Name:** arym-ats — multi-tenant healthcare-staffing ATS SaaS (US small agencies: 1–20 recruiters, travel nurse/allied/locum/perm)
 - **Repo:** https://github.com/jazz009-gif/arym-ats (PRIVATE)
-- **Source of truth:** `~/Downloads/arym-ats` (synced with GitHub main — commit 972c339, 2026-11-21)
+- **Source of truth:** `~/Downloads/arym-ats` (GitHub main = `b429a25`, 2026-11-21; the 2026-11-26 submission-workflow commit is LOCAL ONLY — push after the owner's OK)
 - **Goal:** sandbox → live production (domain, HTTPS, payments) for pilot with 3–5 design partners
 
 ### Tech stack (FIXED — do not change)
@@ -26,7 +26,7 @@
 
 ## 2. CURRENT TRUTH — what is DONE (verified)
 
-**Backend (48 routes, 47 tables, 55/55 pytest green — verified 21-Nov on Python 3.12):**
+**Backend (canonical routers + `compat_v1` 55 routes, 47 tables, 71/71 pytest green — verified 26-Nov on Python 3.12):**
 - Auth (argon2id, refresh rotation, MFA), org-scoped RBAC, tenant isolation (tested)
 - Sensitive-data vault: one-time tokens, AES-GCM at rest, masked SSN/DOB, audit
 - Private storage service (R2 presign), durable ingestion worker (retry/backoff/DLQ/replay, ARYM rules)
@@ -47,12 +47,19 @@
 - Frontend routed pages: `/login`, `/dashboard`, `/jobs`, `/candidates`, `/submissions` (+ `route-pages.tsx`)
 - `backend/seed_dev.py` (idempotent demo seed), `LOCAL_SETUP.md` (exact local run commands)
 
+**Phase-2 PROGRESS (26-Nov) — submission workflow on real models:**
+- `submissions.meta` JSON column (migration `b7e2c9d41a60`): timeline notes, frozen deal-sheet snapshot + audit trail, onboarding / placement / extension flags
+- compat_v1: `/submissions/submitted-list | onboarding-list | placement-list | pipeline` + every row action (stage, notes, followup, withdraw, accept-offer, request-extension, ghost, update-packet, deal-sheet, packet-sections), real `/manager/recruiters`, candidate timeline notes
+- Pre-existing drift fixed in its own migration (`c3f8a1d62e90`): `candidates.profile_data` had no migration since 71dd86d
+- Verified: pytest **71/71** (16 new), tsc 0, build PASS, UI walkthrough on the production build. Details + what is still mock-only: CLAUDE.md "SUBMISSION WORKFLOW ON REAL BACKEND"
+
 **PENDING (in order, one prompt per session):**
-1. Prompt 3 — full frontend↔backend wiring verification via compat router (CORS, auth headers, API mismatches) — LOCAL_SETUP.md has the run steps
-2. Prompt 4 — end-to-end smoke test (login → job → candidate → submission → packet)
-3. Expand compat_v1 to the remaining mock operations (~400+ still mock-only: deal sheets, submittal packets, announcements, platform console surfaces)
+1. Manager surfaces — `/manager/dashboard`, `/manager/stage-lists`, job / candidate assign, recruiter deactivate / remove / activity (the recruiter workflow is DONE)
+2. Admin console + super-admin — `/admin/*` (incl. the Pipeline nav page), `/super/*`, settings, client coversheets, job ingestion, AI panels (`/api/ai/*`)
+3. Document BYTES — upload + `/files/{id}/download` via R2 presign (today bytes live only in the browser blob store)
 4. Owner values (Supabase East-US pooler string, R2 token, openssl keys) → VPS deploy per 07 guide → 08 checklist → production (gated on approval)
 5. Razorpay adapter (live payments; keep BILLING_SANDBOX=true until then)
+6. ARYM Bench (freelance recruiter network) v1 — spec is FINAL at `docs/ARYM_Freelancer_Network_Spec_v1.md`; build AFTER the core is pilot-ready
 
 ---
 
