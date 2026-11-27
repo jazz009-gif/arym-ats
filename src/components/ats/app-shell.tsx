@@ -23,6 +23,9 @@ import { ContactTimerCard } from "@/components/ats/contact-timer-card";
 import { CommsReminderBlock } from "@/components/ats/comms-reminder-block";
 import { ManagerDashboard } from "@/components/ats/manager-dashboard";
 import { MyTeam } from "@/components/ats/my-team";
+// ARYM Bench — the freelance recruiter network (manager console + the
+// freelancer's restricted portal). ADDITIVE: everything above stays as-is.
+import { Bench } from "@/components/ats/bench";
 import { AdminOverview, AdminClients } from "@/components/ats/admin-views";
 // v87 — admin add-ons (ADDITIVE: the three v86 imports above stay as-is)
 import { AdminReports, AdminDealSheets } from "@/components/ats/admin-views";
@@ -79,6 +82,13 @@ export function AppShell() {
   // never bounced — their console is always complete.
   useEffect(() => {
     if (!user) return;
+    // ARYM Bench — freelancers live on the Bench; every other view (or a
+    // stale one left by a previous session) bounces there. The backend
+    // refuses a freelancer on every non-bench endpoint regardless.
+    if (user.role === "freelancer") {
+      if (view !== "bench") navigate("bench");
+      return;
+    }
     if (user.role === "admin" || user.role === "superadmin") return;
     // v137 — the super-admin PLATFORM views are never for org users: a stale
     // one left in the store by the previous session bounces home.
@@ -180,6 +190,9 @@ export function AppShell() {
               {view === "job-create" && <JobForm />}
               {/* v49 — Edit opens the Add-Job page pre-filled */}
               {view === "job-edit" && <JobForm />}
+              {/* ARYM Bench — the manager/admin bench console, or the freelancer's
+                  restricted portal when the logged-in role is freelancer */}
+              {view === "bench" && <Bench />}
               {view === "settings" && <Settings />}
               {isManager && view === "my-team" && <MyTeam />}
               {/* v137 — the EMPLOYEE's top-bar My Team tab (permission-gated:
