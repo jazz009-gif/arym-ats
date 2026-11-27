@@ -23,6 +23,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    false,
     ForeignKey,
     Index,
     Integer,
@@ -72,7 +73,7 @@ class User(IdMixin, Base):
     first_name: Mapped[str] = mapped_column(String(100))
     last_name: Mapped[str] = mapped_column(String(100))
     phone: Mapped[str] = mapped_column(String(40), default="")
-    role: Mapped[str] = mapped_column(String(40), default="recruiter")  # admin|manager|recruiter
+    role: Mapped[str] = mapped_column(String(40), default="recruiter")  # admin|manager|recruiter|freelancer (ARYM Bench)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     mfa_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)  # TOTP base32
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -214,6 +215,11 @@ class Job(IdMixin, Base):
     pay_rate: Mapped[str] = mapped_column(String(80), default="")
     description: Mapped[str] = mapped_column(Text, default="")
     created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    # ARYM Bench (freelance recruiter network) — the manager shares an unfilled
+    # job to the bench; the commission pct is what the freelancer earns on a
+    # placement. Client names stay confidential on the freelancer feed.
+    network_visible: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    network_commission_pct: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
 
 
 class JobSkill(IdMixin, Base):
@@ -245,6 +251,14 @@ class Submission(IdMixin, Base):
     # snapshot + its audit trail, onboarding / placement / extension flags.
     # Nullable — rows written before this column exist keep working.
     meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # ARYM Bench — provenance for rows sourced from a freelance recruiter's
+    # bench submission. `source` stays "internal" for recruiter-made rows; the
+    # candidate ALWAYS stays in the agency org (tenant isolation never breaks),
+    # the freelancer is only the source record. split_pct freezes the agreed
+    # freelancer share at accept time (mirrored into meta["bench"]).
+    source: Mapped[str] = mapped_column(String(40), default="internal", server_default="internal")  # internal|freelancer
+    split_pct: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
+    freelancer_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
 
 class Interview(IdMixin, Base):
@@ -400,7 +414,7 @@ class IngestionEvent(IdMixin, Base):
 class IngestionImportRun(IdMixin, Base):
     __tablename__ = "ingestion_import_runs"
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    event_id: Mapped[str] = mapped_column(String(36), nullable=True)
+    event_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     trigger: Mapped[str] = mapped_column(String(40), default="webhook")  # webhook|email|file_feed|excel|manual
     jobs_created: Mapped[int] = mapped_column(Integer, default=0)
     jobs_updated: Mapped[int] = mapped_column(Integer, default=0)
