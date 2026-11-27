@@ -48,8 +48,6 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 // is [Dashboard · Submission · Candidates · Jobs] (view_funnel is granted →
 // the Submission tab shows; one switch in their dialog removes it), and the
 // employee's row adds Reports / Deal Sheets (their v135 workspace grants).
-// Settings and Billing are NOT in this pool at all — "employee me setting aur
-// billing nhi dikhega" — only the secondary admin can ever carry those two.
 const NAV_ITEMS_STAFF: { view: ViewType; label: string; icon: React.ElementType }[] = [
   { view: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { view: "submissions", label: "Submission", icon: Send },
@@ -116,6 +114,13 @@ export const NAV_ITEMS_SUPER: { view: ViewType; label: string; icon: React.Eleme
   // v90 — ADDITIVE: platform billing (MRR, subscriptions, invoices) —
   // v170: the owner's cost book now lives INSIDE this page
   { view: "super-billing", label: "Billings & Invoices", icon: CreditCard },
+];
+
+// ARYM Bench — the freelancer's restricted portal nav: the Bench is the ONLY
+// tab. The backend refuses a freelancer on every other endpoint, so even a
+// stale store view can never show them agency data.
+export const NAV_ITEMS_FREELANCER: { view: ViewType; label: string; icon: React.ElementType }[] = [
+  { view: "bench", label: "Bench", icon: Network },
 ];
 
 // v70/v71 — "Submission" stays in the manager's top bar, but it now opens its
@@ -270,21 +275,36 @@ export function Topbar() {
   // while switched into an organization ("org mode")
   const isSuper = user.role === "superadmin";
   const inOrgMode = isSuper && !!superOrg;
-  const NAV_ITEMS = isSuper
+  // ARYM Bench — freelancers get the restricted portal row (Bench only); the
+  // backend refuses a freelancer on every other endpoint. Managers and admins
+  // get the Bench tab appended (invite, share jobs, accept/reject); recruiters
+  // and employees keep their exact existing row.
+  const isFreelancer = user.role === "freelancer";
+  let NAV_ITEMS = isFreelancer
+    ? NAV_ITEMS_FREELANCER
+    : isSuper
     ? (inOrgMode ? NAV_ITEMS_ADMIN : NAV_ITEMS_SUPER)
     : isAdmin || isSecondaryAdmin
     ? NAV_ITEMS_ADMIN
     : // v139 — employee / manager / recruiter: ONE staff universe, each
       // filtered by their own permission map
       NAV_ITEMS_STAFF;
+  if (!isFreelancer && (isAdmin || isSecondaryAdmin || user.role === "manager")) {
+    NAV_ITEMS = [...NAV_ITEMS, { view: "bench", label: "Bench", icon: Network }];
+  }
   // v135 — REAL permission effect ("manager ko permission nhi di toh kya upar
   // ki tab gyb hogi"): YES — the tab DISAPPEARS. The logged-in user's
   // effective permission map (role matrix + per-person overrides, delivered
   // at login) filters the nav: no permission → no tab. The MAIN ADMIN and
   // the super admin are never gated — their console is always complete. The
   // SECONDARY ADMIN stays gated (their console is the granted subset).
-  const gated = !isSuper && !isAdmin;
-  const VISIBLE_NAV = gated ? NAV_ITEMS.filter((item) => canSeeView(item.view, user.permissions)) : NAV_ITEMS;
+  const gated = !isSuper && !isAdmin && !isFreelancer;
+  let VISIBLE_NAV = gated ? NAV_ITEMS.filter((item) => canSeeView(item.view, user.permissions)) : NAV_ITEMS;
+  // the manager's Bench tab must survive the permission filter even if a
+  // stale matrix hides it — the backend still enforces every endpoint
+  if (!isFreelancer && user.role === "manager" && !VISIBLE_NAV.some((item) => item.view === "bench")) {
+    VISIBLE_NAV = [...VISIBLE_NAV, { view: "bench", label: "Bench", icon: Network }];
+  }
   // v69/v71 — the manager's Funnel / Submitted / Onboarding / Placement pages
   // (all opened from the dashboard's cards) keep DASHBOARD highlighted, exactly
   // as before. The top-bar "Submission" item owns its own page (view
