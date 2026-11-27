@@ -39,7 +39,11 @@ def main() -> None:
         admin = User(organization_id=org.id, email="admin@example.com",
                      password_hash=hash_password("Admin@12345"),
                      first_name="Ada", last_name="Admin", role="admin")
-        db.add_all([recruiter, manager, admin])
+        # ARYM Bench — the restricted freelance-recruiter portal login
+        freelancer = User(organization_id=org.id, email="freelancer@example.com",
+                          password_hash=hash_password("Freelancer@123"),
+                          first_name="Farah", last_name="Freelance", role="freelancer")
+        db.add_all([recruiter, manager, admin, freelancer])
         db.flush()
 
         clients = [
@@ -58,9 +62,12 @@ def main() -> None:
             return Job(organization_id=org.id, client_id=client.id, **kw)
 
         jobs = [
+            # ICU + Med-Surg are shared to the ARYM Bench (network_visible) so the
+            # freelancer login has something to work with on a fresh database
             job(clients[0], title="ICU Registered Nurse",
                 discipline="RN", city="Sacramento", state="CA", status="open",
-                source_job_id="1001", posted_date=now - timedelta(days=2)),
+                source_job_id="1001", posted_date=now - timedelta(days=2),
+                network_visible=True, network_commission_pct=25.0),
             job(clients[0], title="Emergency Room Nurse",
                 discipline="RN", city="Sacramento", state="CA", status="open",
                 source_job_id="1002", posted_date=now - timedelta(days=5)),
@@ -72,7 +79,8 @@ def main() -> None:
                 source_job_id="1004", posted_date=now - timedelta(days=8)),
             job(clients[2], title="Med-Surg Nurse (Nights)",
                 discipline="RN", city="Portland", state="OR", status="open",
-                source_job_id="1005", posted_date=now - timedelta(days=3)),
+                source_job_id="1005", posted_date=now - timedelta(days=3),
+                network_visible=True, network_commission_pct=20.0),
             job(clients[2], title="Radiology Technologist",
                 discipline="Rad Tech", city="Portland", state="OR", status="on_hold",
                 source_job_id="1006", posted_date=now - timedelta(days=12)),
@@ -123,6 +131,7 @@ def main() -> None:
         db.commit()
         print(f"Seeded org '{org.name}' with {len(jobs)} jobs, {len(candidates)} candidates, {len(submissions)} submissions.")
         print("Demo login: recruiter@example.com / Recruiter@123")
+        print("Bench login: freelancer@example.com / Freelancer@123 (ARYM Bench portal — 2 jobs are network-shared)")
     finally:
         db.close()
 
