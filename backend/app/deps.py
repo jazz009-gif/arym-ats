@@ -66,6 +66,12 @@ def current_auth(request: Request, db: Session = Depends(get_db)) -> AuthContext
 
 
 def require_auth(auth: AuthContext = Depends(current_auth)) -> AuthContext:
+    # ARYM Bench — freelancer accounts are tenants of their agency, but they
+    # may only use the /api/v1/bench/* surface (feed, submit, own submissions).
+    # Every other authenticated endpoint refuses them, so the internal
+    # pipeline, the sensitive vault, billing and org settings stay invisible.
+    if not auth.is_platform and auth.role == "freelancer":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Freelancer accounts are restricted to the ARYM Bench")
     return auth
 
 
@@ -75,7 +81,10 @@ def require_platform(auth: AuthContext = Depends(current_auth)) -> AuthContext:
     return auth
 
 
-_ROLES = {"admin": 3, "manager": 2, "recruiter": 1}
+# ARYM Bench — the freelancer sits BELOW recruiter (level 0): every
+# require_org_role endpoint refuses it even if a future endpoint forgets the
+# bench guard. Levels: freelancer < recruiter < manager < admin.
+_ROLES = {"freelancer": 0, "admin": 3, "manager": 2, "recruiter": 1}
 
 
 def require_org_role(minimum: str):
