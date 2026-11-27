@@ -21,6 +21,8 @@ const VIEW_ROUTES: Partial<Record<ViewType, string>> = {
   "candidate-add": "/candidates",
   submissions: "/submissions",
   submitted: "/submissions",
+  // ARYM Bench — the manager's bench console and the freelancer's portal
+  bench: "/bench",
 };
 
 function FullPageSkeleton() {
@@ -88,7 +90,7 @@ function AuthedContent({ view }: { view: ViewType }) {
 }
 
 /** Authenticated recruiter page — renders the shared AppShell pinned to the
- *  given view (dashboard / jobs / candidates / submissions). */
+ *  given view (dashboard / jobs / candidates / submissions / bench). */
 export function AuthedRoutePage({ view }: { view: ViewType }) {
   return (
     <AuthProvider>
