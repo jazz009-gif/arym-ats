@@ -17,7 +17,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.deps import AuthContext, org_scope, require_auth
+from app.deps import AuthContext, current_auth, org_scope, require_auth
 from app.models import (
     Activity,
     Candidate,
@@ -27,10 +27,11 @@ from app.models import (
     Job,
     Organization,
     PlatformStaff,
+    RefreshToken,
     Submission,
     User,
 )
-from app.security import decode_token
+from app.security import decode_token, hash_password
 from app.services import encrypt_field, mask_dob, mask_ssn
 from app.routers.auth import LoginBody, RefreshBody
 from app.routers.auth import login as auth_login
@@ -97,7 +98,9 @@ def refresh(body: RefreshBody, request: Request, db: Session = Depends(get_db)) 
 
 
 @router.get("/auth/me")
-def me(db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
+def me(db: Session = Depends(get_db), auth: AuthContext = Depends(current_auth)) -> dict:
+    # current_auth (not require_auth): the freelancer's session bootstrap must
+    # work — restriction is enforced on the DATA endpoints, not identity.
     return _frontend_user(db, auth.kind, auth.email, auth.role)
 
 
@@ -1409,6 +1412,13 @@ def _submission_dict(db: Session, s: Submission) -> dict:
         # a recruiter-updated packet is a browser object URL — it dies with the
         # tab, so the server never hands one out
         "packet_url": None,
+        # ARYM Bench — provenance + the split agreement (None on internal rows;
+        # the agency share is 100 - split_pct)
+        "source_kind": s.source or "internal",
+        "freelancer_name": _recruiter_name(db, s.freelancer_id) if s.freelancer_id else None,
+        "split_pct": float(s.split_pct) if s.split_pct is not None else m.get("split_pct"),
+        "split_agreed_by": m.get("split_agreed_by"),
+        "split_agreed_at": m.get("split_agreed_at"),
     }
 
 
@@ -2112,17 +2122,17 @@ def submission_set_packet_sections(submission_id: str, body: PacketSectionsIn, d
 # -------------------- ancillary stubs (bell, tasks, maintenance, crash) ----
 
 @router.get("/notifications")
-def notifications(auth: AuthContext = Depends(require_auth)) -> dict:
+def notifications(auth: AuthContext = Depends(current_auth)) -> dict:
     return {"items": [], "unread_count": 0}
 
 
 @router.post("/notifications/read-all")
-def notifications_read_all(auth: AuthContext = Depends(require_auth)) -> dict:
+def notifications_read_all(auth: AuthContext = Depends(current_auth)) -> dict:
     return {"ok": True}
 
 
 @router.get("/tasks")
-def tasks(auth: AuthContext = Depends(require_auth)) -> dict:
+def tasks(auth: AuthContext = Depends(current_auth)) -> dict:
     return {"items": []}
 
 
@@ -2131,22 +2141,23 @@ class TaskBody(BaseModel):
 
 
 @router.post("/tasks")
-def task_create(body: TaskBody, auth: AuthContext = Depends(require_auth)) -> dict:
+def task_create(body: TaskBody, auth: AuthContext = Depends(current_auth)) -> dict:
     return {"ok": True}
 
 
 @router.post("/tasks/ignore")
-def task_ignore(auth: AuthContext = Depends(require_auth)) -> dict:
+def task_ignore(auth: AuthContext = Depends(current_auth)) -> dict:
     return {"ok": True}
 
 
 @router.post("/ai/ignore")
-def ai_ignore(auth: AuthContext = Depends(require_auth)) -> dict:
+def ai_ignore(auth: AuthContext = Depends(current_auth)) -> dict:
     return {"ok": True}
 
 
 @router.get("/admin/platform-status")
-def platform_status(auth: AuthContext = Depends(require_auth)) -> dict:
+def platform_status(auth: AuthContext = Depends(current_auth)) -> dict:
+    # current_auth: the banner polls on every page — freelancers included
     return {"maintenance": False, "message": ""}
 
 
@@ -2171,3 +2182,487 @@ def manager_recruiters(db: Session = Depends(get_db), auth: AuthContext = Depend
 @router.get("/clients/coversheets")
 def client_coversheets(auth: AuthContext = Depends(require_auth)) -> dict:
     return {"items": []}
+
+
+# -------------------- ARYM Bench — freelance recruiter network --------------------
+# Spec: docs/ARYM_Freelancer_Network_Spec_v1.md (FINAL, 26-Nov).
+# Freelancers log in on their agency's subdomain with role="freelancer" — a
+# RESTRICTED org member (RBAC level 0): require_auth refuses them on every
+# other endpoint, so the internal pipeline, candidates and the sensitive vault
+# stay invisible. Candidate data rule (spec §3): the candidate ALWAYS lives in
+# the agency's org — the freelancer is only the source record, so tenant
+# isolation never breaks. Money stays OFF-platform (spec §4.6): ARYM only
+# keeps the ledger — the split % frozen on the submission at accept time.
+
+# Spec pricing mapped onto the current plan vocabulary: starter = the spec's
+# Starter $49 (2 seats, 3 network posts); growth/scale = the Pro $99 tier
+# (fair-use seats, 10 posts); trial rides the Starter limits.
+_BENCH_SEATS = {"trial": 2, "starter": 2, "growth": None, "scale": None}
+_BENCH_POST_CAPS = {"trial": 3, "starter": 3, "growth": 10, "scale": None}
+
+
+def _require_bench_manager(auth: AuthContext) -> None:
+    if auth.is_platform or auth.role in ("admin", "manager"):
+        return
+    raise HTTPException(403, "Manager or admin role required")
+
+
+def _require_bench_freelancer(auth: AuthContext) -> None:
+    if auth.role == "freelancer":
+        return
+    raise HTTPException(403, "Freelancer account required")
+
+
+def _bench_plan(db: Session, org: str) -> str:
+    org_row = db.get(Organization, org)
+    return org_row.plan if org_row else "trial"
+
+
+def _freelancer_count(db: Session, org: str) -> int:
+    return (
+        db.query(User)
+        .filter(User.organization_id == org, User.role == "freelancer", User.is_active.is_(True))
+        .count()
+    )
+
+
+def _network_job_count(db: Session, org: str) -> int:
+    return (
+        db.query(Job)
+        .filter(Job.organization_id == org, Job.network_visible.is_(True))
+        .count()
+    )
+
+
+@router.get("/bench/overview")
+def bench_overview(db: Session = Depends(get_db), auth: AuthContext = Depends(current_auth)) -> dict:
+    """The Bench page header — seats, network posts, submission counts."""
+    _require_bench_manager(auth)
+    org = org_scope(auth)
+    plan = _bench_plan(db, org)
+    subs = (
+        db.query(Submission)
+        .filter(Submission.organization_id == org, Submission.source == "freelancer")
+        .all()
+    )
+    active = [s for s in subs if s.status != "withdrawn"]
+    return {
+        "plan": plan,
+        "seats": {"used": _freelancer_count(db, org), "cap": _BENCH_SEATS.get(plan)},
+        "network_posts": {"used": _network_job_count(db, org), "cap": _BENCH_POST_CAPS.get(plan)},
+        "submissions": {
+            "pending": sum(1 for s in active if _stage_for(s.status) == "NEW"),
+            "accepted": sum(1 for s in active if _stage_for(s.status) not in ("NEW", "REJECTED")),
+            "rejected": sum(1 for s in active if _stage_for(s.status) == "REJECTED"),
+            "total": len(subs),
+        },
+    }
+
+
+@router.get("/bench/freelancers")
+def bench_freelancers(db: Session = Depends(get_db), auth: AuthContext = Depends(current_auth)) -> dict:
+    """The agency's freelance bench — every freelancer user + their stats."""
+    _require_bench_manager(auth)
+    org = org_scope(auth)
+    users = (
+        db.query(User)
+        .filter(User.organization_id == org, User.role == "freelancer")
+        .order_by(User.created_at.desc())
+        .all()
+    )
+    rows = (
+        db.query(Submission)
+        .filter(Submission.organization_id == org, Submission.source == "freelancer")
+        .all()
+    )
+    by_fl: dict[str, list[Submission]] = {}
+    for s in rows:
+        by_fl.setdefault(s.freelancer_id or "", []).append(s)
+    items = []
+    for u in users:
+        subs = by_fl.get(u.id, [])
+        accepted = sum(1 for s in subs if s.status != "withdrawn" and _stage_for(s.status) not in ("NEW", "REJECTED"))
+        last = max((_ts(s.created_at) for s in subs), default=None)
+        items.append({
+            "id": u.id,
+            "email": u.email,
+            "first_name": u.first_name,
+            "last_name": u.last_name,
+            "phone": u.phone or None,
+            "is_active": u.is_active,
+            "created_at": _iso(u.created_at),
+            "last_login_at": _iso(u.last_login_at),
+            "submissions": len(subs),
+            "accepted": accepted,
+            "last_submitted_at": datetime.fromtimestamp(last, timezone.utc).isoformat() if last else None,
+        })
+    plan = _bench_plan(db, org)
+    return {"items": items, "seats": {"used": _freelancer_count(db, org), "cap": _BENCH_SEATS.get(plan)}}
+
+
+class BenchFreelancerIn(BaseModel):
+    email: str
+    first_name: str
+    last_name: str | None = None
+    phone: str | None = None
+
+
+@router.post("/bench/freelancers", status_code=201)
+def bench_invite_freelancer(body: BenchFreelancerIn, db: Session = Depends(get_db), auth: AuthContext = Depends(current_auth)) -> dict:
+    """Spec flow step 2 — invite a freelance recruiter BY EMAIL: an account is
+    created under THIS org with role=freelancer. The one-time temp password
+    comes back ONCE — the manager shares it with the freelancer off-platform
+    (email/SMS); the platform never sends mail in v1."""
+    _require_bench_manager(auth)
+    org = org_scope(auth)
+    email = (body.email or "").strip().lower()
+    if not email or "@" not in email:
+        raise HTTPException(400, "A valid email is required")
+    if not body.first_name.strip():
+        raise HTTPException(400, "First name is required")
+    plan = _bench_plan(db, org)
+    cap = _BENCH_SEATS.get(plan)
+    if cap is not None and _freelancer_count(db, org) >= cap:
+        raise HTTPException(409, f"The {plan} plan includes {cap} freelancer seats — upgrade to add more")
+    if db.scalar(select(User).where(User.organization_id == org, User.email == email)):
+        raise HTTPException(409, "This email already has an account in your organization")
+    temp_password = uuid4().hex[:12]
+    u = User(
+        organization_id=org,
+        email=email,
+        password_hash=hash_password(temp_password),
+        first_name=body.first_name.strip(),
+        last_name=(body.last_name or "").strip(),
+        phone=(body.phone or "").strip(),
+        role="freelancer",
+    )
+    db.add(u)
+    db.flush()
+    db.add(Activity(organization_id=org, actor_id=auth.user_id, kind="bench.freelancer_invited",
+                    summary=f"Freelancer invited: {u.first_name} {u.last_name} ({u.email})"))
+    db.commit()
+    db.refresh(u)
+    return {
+        "id": u.id, "email": u.email, "first_name": u.first_name,
+        "last_name": u.last_name, "role": u.role, "is_active": u.is_active,
+        "temp_password": temp_password,
+        "note": "Share this one-time password with the freelancer — it is not shown again.",
+    }
+
+
+@router.delete("/bench/freelancers/{user_id}")
+def bench_deactivate_freelancer(user_id: str, db: Session = Depends(get_db), auth: AuthContext = Depends(current_auth)) -> dict:
+    """Seat frees up; the account is deactivated (never deleted — submissions
+    keep their provenance) and live sessions are burned."""
+    _require_bench_manager(auth)
+    org = org_scope(auth)
+    u = db.query(User).filter(User.id == user_id, User.organization_id == org, User.role == "freelancer").first()
+    if u is None:
+        raise HTTPException(404, "Freelancer not found")
+    u.is_active = False
+    db.query(RefreshToken).filter(
+        RefreshToken.user_kind == "user", RefreshToken.user_id == u.id, RefreshToken.revoked_at.is_(None),
+    ).update({RefreshToken.revoked_at: _now(), RefreshToken.revoked_reason: "bench_deactivated"}, synchronize_session=False)
+    db.add(Activity(organization_id=org, actor_id=auth.user_id, kind="bench.freelancer_deactivated",
+                    summary=f"Freelancer deactivated: {u.email}"))
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/bench/jobs")
+def bench_jobs(db: Session = Depends(get_db), auth: AuthContext = Depends(current_auth)) -> dict:
+    """Manager view — every org job with its Network flag + bench counts."""
+    _require_bench_manager(auth)
+    org = org_scope(auth)
+    jobs = db.query(Job).filter(Job.organization_id == org).order_by(Job.created_at.desc()).all()
+    counts: dict[str, int] = {}
+    for s in db.query(Submission).filter(Submission.organization_id == org, Submission.source == "freelancer").all():
+        counts[s.job_id] = counts.get(s.job_id, 0) + 1
+    plan = _bench_plan(db, org)
+    return {
+        "items": [
+            {
+                "id": j.id,
+                "title": j.title,
+                "profession": j.discipline or None,
+                "location": ", ".join(p for p in (j.city, j.state) if p) or None,
+                "status": j.status,
+                "network_visible": bool(j.network_visible),
+                "network_commission_pct": float(j.network_commission_pct) if j.network_commission_pct is not None else None,
+                "bench_submissions": counts.get(j.id, 0),
+            }
+            for j in jobs
+        ],
+        "network_posts": {"used": _network_job_count(db, org), "cap": _BENCH_POST_CAPS.get(plan)},
+    }
+
+
+class BenchNetworkIn(BaseModel):
+    network_visible: bool
+    network_commission_pct: float | None = None
+
+
+@router.patch("/bench/jobs/{job_id}/network")
+def bench_job_network(job_id: str, body: BenchNetworkIn, db: Session = Depends(get_db), auth: AuthContext = Depends(current_auth)) -> dict:
+    """Spec flow step 1 — the manager's Network toggle on an unfilled job."""
+    _require_bench_manager(auth)
+    org = org_scope(auth)
+    j = _get_org_job(db, org, job_id)
+    pct = body.network_commission_pct
+    if pct is not None and not (0 < pct <= 100):
+        raise HTTPException(400, "Commission must be between 0 and 100")
+    plan = _bench_plan(db, org)
+    if body.network_visible and not j.network_visible:
+        cap = _BENCH_POST_CAPS.get(plan)
+        if cap is not None and _network_job_count(db, org) >= cap:
+            raise HTTPException(409, f"The {plan} plan allows {cap} network job posts — unshare one or upgrade")
+        db.add(Activity(organization_id=org, actor_id=auth.user_id, kind="bench.job_shared",
+                        summary=f"Job shared to the ARYM Bench: {j.title}"))
+    elif not body.network_visible and j.network_visible:
+        db.add(Activity(organization_id=org, actor_id=auth.user_id, kind="bench.job_unshared",
+                        summary=f"Job removed from the ARYM Bench: {j.title}"))
+    j.network_visible = bool(body.network_visible)
+    if pct is not None:
+        j.network_commission_pct = pct
+    db.commit()
+    db.refresh(j)
+    return {
+        "id": j.id, "title": j.title, "status": j.status,
+        "network_visible": bool(j.network_visible),
+        "network_commission_pct": float(j.network_commission_pct) if j.network_commission_pct is not None else None,
+    }
+
+
+@router.get("/bench/feed")
+def bench_feed(db: Session = Depends(get_db), auth: AuthContext = Depends(current_auth)) -> dict:
+    """Spec flow step 3 — the freelancer sees ONLY the network-shared OPEN
+    jobs: title, description, pay band, commission. Client names stay
+    confidential (NPA-style); the internal pipeline stays invisible."""
+    _require_bench_freelancer(auth)
+    org = org_scope(auth)
+    jobs = (
+        db.query(Job)
+        .filter(Job.organization_id == org, Job.network_visible.is_(True), Job.status == "open")
+        .order_by(Job.created_at.desc())
+        .all()
+    )
+    return {
+        "items": [
+            {
+                "id": j.id,
+                "title": j.title,
+                "profession": j.discipline or None,
+                "location": ", ".join(p for p in (j.city, j.state) if p) or None,
+                "pay_band": j.pay_rate or None,
+                "description": j.description or None,
+                "commission_pct": float(j.network_commission_pct) if j.network_commission_pct is not None else None,
+                "posted_at": _iso(j.posted_date),
+            }
+            for j in jobs
+        ]
+    }
+
+
+class BenchSubmitIn(BaseModel):
+    job_id: str
+    first_name: str
+    last_name: str
+    email: str
+    phone: str | None = None
+    discipline: str | None = None
+    pay_expectation: str | None = None
+    resume_text: str | None = None
+    notes: str | None = None
+
+
+def _bench_my_row(db: Session, s: Submission) -> dict:
+    """The freelancer's own-submission row — job-side info only, the client
+    name stays confidential, the candidate name is theirs to see."""
+    job = db.get(Job, s.job_id)
+    cand = db.get(Candidate, s.candidate_id)
+    m = _meta_of(s)
+    stage = _stage_for(s.status)
+    if s.status == "withdrawn":
+        stage = m.get("withdrawn_from_stage") or stage
+    split = float(s.split_pct) if s.split_pct is not None else m.get("split_pct")
+    return {
+        "id": s.id,
+        "job_id": s.job_id,
+        "job_title": job.title if job else None,
+        "job_location": ", ".join(p for p in ((job.city if job else ""), (job.state if job else "")) if p) or None,
+        "candidate_name": f"{cand.first_name} {cand.last_name}" if cand else None,
+        "stage": stage,
+        "status": "withdrawn" if s.status == "withdrawn" else "active",
+        "split_pct": split,
+        "agency_pct": round(100 - float(split), 1) if split is not None else None,
+        "submitted_at": _iso(s.created_at),
+        "last_activity_at": _iso(s.updated_at),
+    }
+
+
+@router.post("/bench/submit", status_code=201)
+def bench_submit(body: BenchSubmitIn, db: Session = Depends(get_db), auth: AuthContext = Depends(current_auth)) -> dict:
+    """Spec flow step 3 — the freelancer submits a candidate with BASIC fields
+    only. No sensitive-vault fields exist on this contract: SSN/DOB never leave
+    the candidate's own hands (the vault is untouched, spec §3). The candidate
+    lands in the AGENCY's org — the freelancer is only the source record."""
+    _require_bench_freelancer(auth)
+    org = org_scope(auth)
+    if not body.first_name.strip() or not body.last_name.strip():
+        raise HTTPException(400, "Candidate first and last name are required")
+    email = (body.email or "").strip().lower()
+    if not email or "@" not in email:
+        raise HTTPException(400, "A valid candidate email is required")
+    job = db.query(Job).filter(
+        Job.id == body.job_id, Job.organization_id == org,
+        Job.network_visible.is_(True), Job.status == "open",
+    ).first()
+    if job is None:
+        raise HTTPException(404, "Job not found on the bench")
+    # one candidate (by email) per job — even if a recruiter submitted them first
+    existing = (
+        db.query(Submission)
+        .join(Candidate, Candidate.id == Submission.candidate_id)
+        .filter(Submission.organization_id == org, Submission.job_id == job.id, Candidate.email == email)
+        .first()
+    )
+    if existing:
+        raise HTTPException(409, "This candidate is already submitted to this job")
+    name = _recruiter_name(db, auth.user_id) or auth.email
+    cand = Candidate(
+        organization_id=org,
+        first_name=body.first_name.strip(),
+        last_name=body.last_name.strip(),
+        email=email,
+        phone=(body.phone or "").strip(),
+        discipline=(body.discipline or "").strip(),
+        pay_expectation=(body.pay_expectation or "").strip(),
+        status="new",
+        profile_data={
+            "source": "freelancer",
+            "freelancer_id": auth.user_id,
+            "freelancer_name": name,
+            "resume_text": body.resume_text or "",
+            "notes": body.notes or "",
+        },
+    )
+    db.add(cand)
+    db.flush()
+    s = Submission(
+        organization_id=org,
+        candidate_id=cand.id,
+        job_id=job.id,
+        recruiter_id=None,
+        status="NEW",
+        source="freelancer",
+        freelancer_id=auth.user_id,
+        notes=body.notes or "",
+        meta={
+            "deal_sheet": _deal_snapshot(db, job),
+            "deal_sheet_saved_by": name,
+            "deal_sheet_saved_at": _now().isoformat(),
+            "deal_sheet_changes": [],
+            "bench": {"freelancer_id": auth.user_id, "freelancer_name": name, "split_pct": None},
+        },
+    )
+    db.add(s)
+    db.flush()
+    db.add(Activity(organization_id=org, actor_id=auth.user_id, kind="bench.submitted",
+                    summary=f"Bench submission: {cand.first_name} {cand.last_name} → {job.title}",
+                    meta={"submission_id": s.id, "job_id": job.id, "candidate_id": cand.id}))
+    db.commit()
+    db.refresh(s)
+    return _bench_my_row(db, s)
+
+
+@router.get("/bench/my-submissions")
+def bench_my_submissions(db: Session = Depends(get_db), auth: AuthContext = Depends(current_auth)) -> dict:
+    """The freelancer sees ONLY their own submissions and their status."""
+    _require_bench_freelancer(auth)
+    org = org_scope(auth)
+    rows = (
+        db.query(Submission)
+        .filter(Submission.organization_id == org, Submission.source == "freelancer", Submission.freelancer_id == auth.user_id)
+        .order_by(Submission.created_at.desc())
+        .all()
+    )
+    return {"items": [_bench_my_row(db, s) for s in rows], "total": len(rows)}
+
+
+@router.get("/bench/submissions")
+def bench_submissions(db: Session = Depends(get_db), auth: AuthContext = Depends(current_auth)) -> dict:
+    """The manager's bench inbox — every freelancer-sourced submission."""
+    _require_bench_manager(auth)
+    org = org_scope(auth)
+    rows = (
+        db.query(Submission)
+        .filter(Submission.organization_id == org, Submission.source == "freelancer")
+        .order_by(Submission.created_at.desc())
+        .all()
+    )
+    return {"items": [_submission_dict(db, s) for s in rows], "total": len(rows)}
+
+
+class BenchDecisionIn(BaseModel):
+    split_pct: float | None = None
+    note: str | None = None
+
+
+@router.post("/bench/submissions/{submission_id}/accept")
+def bench_accept(submission_id: str, body: BenchDecisionIn, db: Session = Depends(get_db), auth: AuthContext = Depends(current_auth)) -> dict:
+    """Spec flow step 4 — Accept: the candidate enters the agency pipeline
+    (stage APPROVED = externally submitted) and the split agreement (the
+    freelancer's share %) is recorded on the submission. Defaults to the job's
+    network commission when the body omits it."""
+    _require_bench_manager(auth)
+    org = org_scope(auth)
+    s = _get_org_submission(db, org, submission_id)
+    if s.source != "freelancer":
+        raise HTTPException(400, "Not a bench submission")
+    if s.status == "withdrawn":
+        raise HTTPException(400, "Submission withdrawn")
+    if _stage_for(s.status) != "NEW":
+        raise HTTPException(409, "This bench submission was already reviewed")
+    job = db.get(Job, s.job_id)
+    split = body.split_pct if body.split_pct is not None else (
+        float(job.network_commission_pct) if job is not None and job.network_commission_pct is not None else None
+    )
+    if split is None or not (0 < split <= 100):
+        raise HTTPException(400, "Split percentage required (0 < split ≤ 100)")
+    fl_name = _recruiter_name(db, s.freelancer_id) or "freelancer"
+    m = _meta_of(s)
+    m["split_pct"] = split
+    m["split_agreed_by"] = _actor(db, auth)[0]
+    m["split_agreed_at"] = _now().isoformat()
+    bench = dict(m.get("bench") or {})
+    bench["split_pct"] = split
+    m["bench"] = bench
+    s.meta = m
+    s.split_pct = split
+    s.status = "APPROVED"  # the candidate is IN the agency pipeline now
+    cand = db.get(Candidate, s.candidate_id)
+    if cand is not None and cand.status == "new":
+        cand.status = "submitted"
+    _log(db, auth, s, f"Bench submission accepted — split {_jn(split)}% to {fl_name}; fee agreement recorded.",
+         note_type="bench_accepted", kind="bench.accepted")
+    _sync_candidate_status(db, cand)
+    db.commit()
+    db.refresh(s)
+    return _submission_dict(db, s)
+
+
+@router.post("/bench/submissions/{submission_id}/reject")
+def bench_reject(submission_id: str, body: BenchDecisionIn, db: Session = Depends(get_db), auth: AuthContext = Depends(current_auth)) -> dict:
+    _require_bench_manager(auth)
+    org = org_scope(auth)
+    s = _get_org_submission(db, org, submission_id)
+    if s.source != "freelancer":
+        raise HTTPException(400, "Not a bench submission")
+    if s.status == "withdrawn":
+        raise HTTPException(400, "Submission withdrawn")
+    if _stage_for(s.status) != "NEW":
+        raise HTTPException(409, "This bench submission was already reviewed")
+    note = (body.note or "").strip() or "No reason given"
+    _log(db, auth, s, f"Bench submission rejected — {note}", note_type="bench_rejected", kind="bench.rejected")
+    s.status = "REJECTED"
+    return _finish(db, s)
