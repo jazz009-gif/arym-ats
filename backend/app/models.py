@@ -400,7 +400,7 @@ class IngestionEvent(IdMixin, Base):
 class IngestionImportRun(IdMixin, Base):
     __tablename__ = "ingestion_import_runs"
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    event_id: Mapped[str] = mapped_column(String(36), nullable=True)
+    event_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     trigger: Mapped[str] = mapped_column(String(40), default="webhook")  # webhook|email|file_feed|excel|manual
     jobs_created: Mapped[int] = mapped_column(Integer, default=0)
     jobs_updated: Mapped[int] = mapped_column(Integer, default=0)
@@ -636,3 +636,28 @@ class SensitiveAccessLog(IdMixin, Base):
     field: Mapped[str] = mapped_column(String(20), default="")  # ssn|dob
     request_id: Mapped[str] = mapped_column(String(64), default="")
     meta: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+# ---------- freelancers (the freelancer unit — external-recruiter bench) ----------
+
+class Freelancer(IdMixin, Base):
+    """External freelance recruiters the agency works with — the bench pool.
+
+    NOT a User: no login, no access — just the partnership record the
+    recruiter app manages (add, edit, activate / pause / offboard via
+    app/routers/freelancers.py). Org-scoped like every staffing-domain
+    table; queries filter by the org in the JWT, never client input."""
+    __tablename__ = "freelancers"
+    __table_args__ = (Index("ix_freelancers_org_status", "organization_id", "status"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    first_name: Mapped[str] = mapped_column(String(100))
+    last_name: Mapped[str] = mapped_column(String(100))
+    email: Mapped[str] = mapped_column(String(255), default="")
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    discipline: Mapped[str] = mapped_column(String(120), default="")  # RN, PT, CNA…
+    city: Mapped[str] = mapped_column(String(120), default="")
+    state: Mapped[str] = mapped_column(String(4), default="")
+    hourly_rate: Mapped[str] = mapped_column(String(80), default="")  # display string — pay_rate convention
+    status: Mapped[str] = mapped_column(String(40), default="active")  # active|paused|offboarded
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
