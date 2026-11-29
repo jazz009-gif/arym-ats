@@ -18,6 +18,8 @@ export type ViewType =
   // role; rows expand in the list and every edit/create exit returns to Jobs
   | "job-create"
   | "job-edit"
+  // v172 — the freelancer unit: the external-recruiter bench pool (ADDITIVE)
+  | "freelancers"
   | "settings"
   | "my-team"
   // v86 — the admin console (admin@example.com only)

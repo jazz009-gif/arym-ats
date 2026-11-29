@@ -21,6 +21,8 @@ const VIEW_ROUTES: Partial<Record<ViewType, string>> = {
   "candidate-add": "/candidates",
   submissions: "/submissions",
   submitted: "/submissions",
+  // v172 — the freelancer unit gets its own routed page like the rest
+  freelancers: "/freelancers",
 };
 
 function FullPageSkeleton() {

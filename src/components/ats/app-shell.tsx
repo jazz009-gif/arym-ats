@@ -23,6 +23,8 @@ import { ContactTimerCard } from "@/components/ats/contact-timer-card";
 import { CommsReminderBlock } from "@/components/ats/comms-reminder-block";
 import { ManagerDashboard } from "@/components/ats/manager-dashboard";
 import { MyTeam } from "@/components/ats/my-team";
+// v172 — the freelancer unit: the external-recruiter bench pool (ADDITIVE)
+import { FreelancersList } from "@/components/ats/freelancers-list";
 import { AdminOverview, AdminClients } from "@/components/ats/admin-views";
 // v87 — admin add-ons (ADDITIVE: the three v86 imports above stay as-is)
 import { AdminReports, AdminDealSheets } from "@/components/ats/admin-views";
@@ -180,6 +182,9 @@ export function AppShell() {
               {view === "job-create" && <JobForm />}
               {/* v49 — Edit opens the Add-Job page pre-filled */}
               {view === "job-edit" && <JobForm />}
+              {/* v172 — the freelancer bench pool (recruiter + manager share it,
+                  same as candidates/jobs — ADDITIVE) */}
+              {view === "freelancers" && <FreelancersList />}
               {view === "settings" && <Settings />}
               {isManager && view === "my-team" && <MyTeam />}
               {/* v137 — the EMPLOYEE's top-bar My Team tab (permission-gated:

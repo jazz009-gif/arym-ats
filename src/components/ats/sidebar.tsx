@@ -9,6 +9,7 @@ import {
   Briefcase,
   Filter,
   UsersRound,
+  UserPlus,
   Building2,
   ShieldCheck,
   BarChart3,
@@ -29,12 +30,16 @@ const NAV_ITEMS_RECRUITER: NavItem[] = [
   { view: "funnel", label: "Funnel", icon: Filter },
   { view: "candidates", label: "Candidates", icon: Users },
   { view: "jobs", label: "Jobs", icon: Briefcase },
+  // v172 — the freelancer unit: the external-recruiter bench pool (ADDITIVE)
+  { view: "freelancers", label: "Freelancers", icon: UserPlus },
 ];
 
 const NAV_ITEMS_MANAGER: NavItem[] = [
   { view: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { view: "jobs", label: "Jobs", icon: Briefcase },
   { view: "candidates", label: "Candidates", icon: Users },
+  // v172 — the manager manages the bench pool too (ADDITIVE)
+  { view: "freelancers", label: "Freelancers", icon: UserPlus },
   { view: "my-team", label: "My Team", icon: UsersRound },
 ];
 
