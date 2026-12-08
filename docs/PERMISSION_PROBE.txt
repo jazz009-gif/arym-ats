@@ -1,1 +1,0 @@
-Permission probe — safe to delete. Written by Z.ai agent to verify GitHub App write access on 2026-12-03.
