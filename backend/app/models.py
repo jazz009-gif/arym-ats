@@ -23,7 +23,6 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
-    false,
     ForeignKey,
     Index,
     Integer,
@@ -73,7 +72,7 @@ class User(IdMixin, Base):
     first_name: Mapped[str] = mapped_column(String(100))
     last_name: Mapped[str] = mapped_column(String(100))
     phone: Mapped[str] = mapped_column(String(40), default="")
-    role: Mapped[str] = mapped_column(String(40), default="recruiter")  # admin|manager|recruiter|freelancer (ARYM Bench)
+    role: Mapped[str] = mapped_column(String(40), default="recruiter")  # admin|manager|recruiter|freelancer
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     mfa_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)  # TOTP base32
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -215,11 +214,14 @@ class Job(IdMixin, Base):
     pay_rate: Mapped[str] = mapped_column(String(80), default="")
     description: Mapped[str] = mapped_column(Text, default="")
     created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
-    # ARYM Bench (freelance recruiter network) — the manager shares an unfilled
-    # job to the bench; the commission pct is what the freelancer earns on a
-    # placement. Client names stay confidential on the freelancer feed.
-    network_visible: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
-    network_commission_pct: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
+    # ARYM Bench (freelance recruiter network, spec v1): the manager shares an
+    # unfilled job with the bench; invited freelancers see ONLY these rows,
+    # with a limited field set (title/description/salary band/commission).
+    network_visible: Mapped[bool] = mapped_column(Boolean, default=False)
+    network_commission: Mapped[str] = mapped_column(String(120), default="")
+    # the freelancer-facing pay display ("$2,450/wk gross") — bench jobs show
+    # ONLY this (never the internal hourly band) plus the client's notes
+    weekly_pay: Mapped[str] = mapped_column(String(80), default="")
 
 
 class JobSkill(IdMixin, Base):
@@ -251,14 +253,12 @@ class Submission(IdMixin, Base):
     # snapshot + its audit trail, onboarding / placement / extension flags.
     # Nullable — rows written before this column exist keep working.
     meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    # ARYM Bench — provenance for rows sourced from a freelance recruiter's
-    # bench submission. `source` stays "internal" for recruiter-made rows; the
-    # candidate ALWAYS stays in the agency org (tenant isolation never breaks),
-    # the freelancer is only the source record. split_pct freezes the agreed
-    # freelancer share at accept time (mirrored into meta["bench"]).
-    source: Mapped[str] = mapped_column(String(40), default="internal", server_default="internal")  # internal|freelancer
+    # ARYM Bench (spec v1): who created the row — the agency (default) or an
+    # invited freelance recruiter; split_pct records the fee split (the
+    # agency keeps 100 − split). NULL split = no agreement recorded yet.
+    # Money moves off-platform; ARYM only keeps the ledger.
+    source: Mapped[str] = mapped_column(String(40), default="agency")  # agency|freelancer
     split_pct: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
-    freelancer_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
 
 class Interview(IdMixin, Base):
@@ -414,7 +414,7 @@ class IngestionEvent(IdMixin, Base):
 class IngestionImportRun(IdMixin, Base):
     __tablename__ = "ingestion_import_runs"
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    event_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    event_id: Mapped[str] = mapped_column(String(36), nullable=True)
     trigger: Mapped[str] = mapped_column(String(40), default="webhook")  # webhook|email|file_feed|excel|manual
     jobs_created: Mapped[int] = mapped_column(Integer, default=0)
     jobs_updated: Mapped[int] = mapped_column(Integer, default=0)
@@ -650,3 +650,29 @@ class SensitiveAccessLog(IdMixin, Base):
     field: Mapped[str] = mapped_column(String(20), default="")  # ssn|dob
     request_id: Mapped[str] = mapped_column(String(64), default="")
     meta: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class Freelancer(IdMixin, Base):
+    """freelancer-unit — the external-recruiter bench pool (a4f9b2c3d7e1).
+
+    Org-scoped like every other tenant row; lifecycle: active | paused |
+    offboarded. Hand-matched to the migration so CI's parity autogenerate
+    comes back empty.
+    """
+    __tablename__ = "freelancers"
+    __table_args__ = (
+        Index("ix_freelancers_organization_id", "organization_id"),
+        Index("ix_freelancers_org_status", "organization_id", "status"),
+    )
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    first_name: Mapped[str] = mapped_column(String(100))
+    last_name: Mapped[str] = mapped_column(String(100))
+    email: Mapped[str] = mapped_column(String(255), default="")
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    discipline: Mapped[str] = mapped_column(String(120), default="")
+    city: Mapped[str] = mapped_column(String(120), default="")
+    state: Mapped[str] = mapped_column(String(4), default="")
+    hourly_rate: Mapped[str] = mapped_column(String(80), default="")
+    status: Mapped[str] = mapped_column(String(40), default="active")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
