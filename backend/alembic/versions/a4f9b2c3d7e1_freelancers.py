@@ -53,5 +53,5 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_index("ix_freelancers_org_status", table_name="freelancers")
-    op.drop_index("ix_freelancers_organization_id", "freelancers")
+    op.drop_index("ix_freelancers_organization_id", table_name="freelancers")
     op.drop_table("freelancers")
