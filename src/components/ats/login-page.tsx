@@ -6,16 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Activity, Loader2, Lock, Mail, Building2, Stethoscope, ShieldCheck, Zap, BarChart3, UsersRound, User, UserCog, Briefcase, KeyRound } from "lucide-react";
+import { Activity, Loader2, Lock, Mail, Building2, Stethoscope, ShieldCheck, Zap, BarChart3, UsersRound, User, UserCog, Briefcase, KeyRound, Globe } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /** v48 — one-tap role prefill (demo creds) */
-// v89 — ADDITIVE: the Super Admin (4th role, platform level) joins the row
-// v136 — the EMPLOYEE (5th role) joins too ("kaise karu mai employee me
-// login mujhe bhi toh pta chale") — one tap fills employee@example.com.
-// v139 — the SECONDARY ADMIN (6th role) joins: "manle agr secondary admin
-// bnaya toh usko bhi employee me login krwa bs" — same one-tap flow, and
-// their login lands on the permission-gated admin console row.
 const DEMO_ROLES = [
   { role: "Recruiter", icon: User, email: "recruiter@example.com", password: "Recruiter@123", tone: "emerald" },
   { role: "Manager", icon: UsersRound, email: "manager@example.com", password: "Manager@123", tone: "violet" },
@@ -23,6 +17,7 @@ const DEMO_ROLES = [
   { role: "Super Admin", icon: ShieldCheck, email: "superadmin@example.com", password: "Super@12345", tone: "indigo" },
   { role: "Employee", icon: Briefcase, email: "employee@example.com", password: "Employee@123", tone: "sky" },
   { role: "Secondary Admin", icon: KeyRound, email: "secondary@example.com", password: "Secondary@123", tone: "rose" },
+  { role: "Freelancer", icon: Globe, email: "freelancer@example.com", password: "Freelancer@123", tone: "amber" },
 ] as const;
 
 export function LoginPage() {
@@ -50,13 +45,11 @@ export function LoginPage() {
     <div className="flex min-h-screen bg-background">
       {/* ============ Left brand panel (desktop only) ============ */}
       <div className="relative hidden w-[46%] flex-col justify-between overflow-hidden bg-slate-950 p-10 lg:flex xl:p-14">
-        {/* Emerald gradient glow */}
         <div className="absolute inset-0 brand-gradient opacity-95" />
         <div className="absolute inset-0 bg-grid-faint" />
         <div className="absolute -right-32 -top-32 h-96 w-96 rounded-full bg-white/10 blur-3xl" />
         <div className="absolute -bottom-24 -left-24 h-80 w-80 rounded-full bg-emerald-300/20 blur-3xl" />
 
-        {/* Brand */}
         <div className="relative">
           <div className="flex items-center gap-3">
             <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/15 backdrop-blur">
@@ -69,7 +62,6 @@ export function LoginPage() {
           </div>
         </div>
 
-        {/* Value props */}
         <div className="relative space-y-7">
           <h1 className="max-w-md text-3xl font-bold leading-tight tracking-tight text-white xl:text-4xl">
             Place more clinicians,
@@ -95,7 +87,6 @@ export function LoginPage() {
           </div>
         </div>
 
-        {/* Footer note */}
         <div className="relative">
           <p className="text-xs font-medium text-emerald-100/60">
             Trusted by healthcare staffing agencies across the US
@@ -106,7 +97,6 @@ export function LoginPage() {
       {/* ============ Right form panel ============ */}
       <div className="flex flex-1 items-center justify-center bg-gradient-to-br from-slate-50 via-white to-emerald-50/40 p-6 sm:p-10">
         <div className="w-full max-w-md animate-rise">
-          {/* Mobile brand (visible when left panel is hidden) */}
           <div className="mb-8 flex flex-col items-center gap-3 text-center lg:hidden">
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-lg shadow-emerald-600/25">
               <Activity className="h-7 w-7" />
@@ -129,9 +119,6 @@ export function LoginPage() {
                   <AlertDescription>{error}</AlertDescription>
                 </Alert>
               )}
-              {/* v48 — one-tap demo role prefill · v89 — 4 roles · v136 — 5
-                  (Employee joins; 3+2 grid so every label keeps its room)
-                  · v139 — 6 roles (Secondary Admin joins; 3+3 grid) */}
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {DEMO_ROLES.map((r) => {
                   const active = email === r.email;
@@ -154,6 +141,8 @@ export function LoginPage() {
                             ? "border-sky-400 bg-sky-50 text-sky-700 ring-1 ring-sky-200"
                             : r.tone === "rose"
                             ? "border-rose-400 bg-rose-50 text-rose-700 ring-1 ring-rose-200"
+                            : r.tone === "amber"
+                            ? "border-amber-400 bg-amber-50 text-amber-700 ring-1 ring-amber-200"
                             : "border-slate-400 bg-slate-50 text-slate-700 ring-1 ring-slate-200"
                           : "border-slate-200 text-slate-500 hover:border-slate-300 hover:bg-slate-50"
                       )}
@@ -233,12 +222,10 @@ export function LoginPage() {
               <p>Recruiter — <span className="font-mono text-slate-600">recruiter@example.com / Recruiter@123</span></p>
               <p>Manager — <span className="font-mono text-slate-600">manager@example.com / Manager@123</span></p>
               <p>Admin — <span className="font-mono text-slate-600">admin@example.com / Admin@12345</span></p>
-              {/* v89 — ADDITIVE: super admin demo creds */}
               <p>Super Admin — <span className="font-mono text-slate-600">superadmin@example.com / Super@12345</span></p>
-              {/* v136 — the employee demo creds (5th quick-role) */}
               <p>Employee — <span className="font-mono text-slate-600">employee@example.com / Employee@123</span></p>
-              {/* v139 — the secondary admin demo creds (6th quick-role) */}
               <p>Secondary Admin — <span className="font-mono text-slate-600">secondary@example.com / Secondary@123</span></p>
+              <p>Freelancer — <span className="font-mono text-slate-600">freelancer@example.com / Freelancer@123</span></p>
             </div>
           </div>
 
