@@ -61,9 +61,9 @@ export type ViewType =
   // console" button — ADDITIVE, every older view is untouched.
   | "super-org"
   // ARYM Bench — the freelance recruiter network (spec v1, 26-Nov): the
-  // manager's bench console AND the freelancer's restricted portal share this
-  // view; the component picks the face from the logged-in role. ADDITIVE.
-  | "bench";
+  // manager's network console AND the freelancer's restricted portal share
+  // this view; the component picks the face from the logged-in role. ADDITIVE.
+  | "network";
 
 /** v89 — which org the super admin has "switched into" (org mode).
  *  null = platform console; set = the super admin is viewing that org's
