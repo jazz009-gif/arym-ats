@@ -7,7 +7,6 @@ import os
 # test environment MUST be set before app modules import (settings/engine bind)
 os.environ.update({
     "ENV": "local",
-    "DATABASE_URL": "sqlite://",
     "SECRET_KEY": "test-secret-key-0123456789abcdef0123456789abcdef",
     "SENSITIVE_DATA_KEY": "test-sensitive-key-0123456789abcdef012345",
     "CORS_ORIGINS": "http://localhost:3000",
@@ -21,6 +20,11 @@ os.environ.update({
     "R2_SECRET_ACCESS_KEY": "test-secret-key",
     "R2_ACCOUNT_ID": "test-account",
 })
+
+# CI points DATABASE_URL at a real PostgreSQL service (postgresql://...); any
+# other/garbage value falls back to in-memory SQLite (StaticPool).
+if not os.environ.get("DATABASE_URL", "").startswith(("postgresql://", "postgres://")):
+    os.environ["DATABASE_URL"] = "sqlite://"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
