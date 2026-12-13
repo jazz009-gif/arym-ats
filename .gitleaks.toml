@@ -1,0 +1,14 @@
+[extend]
+useDefault = true
+
+[allowlist]
+  description = "CI dummy secrets and test fixtures — not real credentials"
+  paths = [
+    '''(^|/)\.github/workflows/''',
+    '''(^|/)backend/tests/''',
+    '''(^|/)backend/requirements\.lock\.txt''',
+    '''(^|/)\.env(\..+)?\.example$''',
+  ]
+  regexes = [
+    '''(ci|test|payment-webhook-test|ingest-webhook-test)-[a-zA-Z0-9-]+''',
+  ]

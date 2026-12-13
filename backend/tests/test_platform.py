@@ -2,6 +2,8 @@
 cost provenance, announcements (audience+schedule)."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 from app.models import PlatformCost
 from tests.conftest import bearer, login
 
@@ -47,7 +49,7 @@ def test_announcements_audience_and_schedule(client, db, seed):
     assert r1.status_code == 201 and r1.json()["scheduled_at"] is None
     r2 = client.post("/platform/announcements", json={"message": "Alpha only notice", "audience": "org",
                                                       "org_id": seed["org_a"].id,
-                                                      "scheduled_at": "2026-12-01T09:00:00Z"}, headers=h)
+                                                      "scheduled_at": (datetime.now(timezone.utc) + timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")}, headers=h)
     assert r2.status_code == 201
     listed = client.get("/platform/announcements", headers=h).json()["items"]
     statuses = {i["message"]: i["status"] for i in listed}
