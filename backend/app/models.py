@@ -414,7 +414,7 @@ class IngestionEvent(IdMixin, Base):
 class IngestionImportRun(IdMixin, Base):
     __tablename__ = "ingestion_import_runs"
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    event_id: Mapped[str] = mapped_column(String(36), nullable=True)
+    event_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     trigger: Mapped[str] = mapped_column(String(40), default="webhook")  # webhook|email|file_feed|excel|manual
     jobs_created: Mapped[int] = mapped_column(Integer, default=0)
     jobs_updated: Mapped[int] = mapped_column(Integer, default=0)
