@@ -73,7 +73,9 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,  # explicit allowlist — never "*" in production
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    # PUT added: the freelancer directory / platform update contracts ship PUT
+    # alongside PATCH (report 09 §4 correction) — CORS preflight was 405-ing it.
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-Arym-Signature", "X-Payment-Signature"],
 )
 
