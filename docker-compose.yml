@@ -1,66 +1,88 @@
-name: arym
+name: arym-ats
 
-# Base stack (staging & local integration). Production adds
-# docker-compose.prod.yml (TLS domains + public API base URL).
+# Production stack: PostgreSQL + Redis + FastAPI backend + Celery worker +
+# Next.js (Node.js) frontend. Secrets live in .env.production (chmod 600).
+# First deploy:
+#   cp .env.production.example .env.production   # then edit values
+#   docker compose build
+#   docker compose run --rm backend alembic upgrade head
+#   docker compose up -d
+# Behind nginx (deploy/nginx-arym.conf) for TLS 80/443.
 
 services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: arym
+      POSTGRES_USER: arym
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U arym -d arym"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
   redis:
     image: redis:7-alpine
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
-      - redis-data:/data
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
 
-  api:
+  backend:
     build: ./backend
     restart: unless-stopped
-    env_file: .env
-    expose:
-      - "8000"
+    env_file: .env.production
+    environment:
+      # compose-level wiring wins over env_file values
+      DATABASE_URL: postgresql+psycopg://arym:${POSTGRES_PASSWORD}@db:5432/arym
+      REDIS_URL: redis://redis:6379/0
     depends_on:
-      - redis
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/health/live', timeout=3)"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 20s
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
 
   worker:
     build: ./backend
     restart: unless-stopped
-    command: ["celery", "-A", "app.worker.celery_app", "worker", "-Q", "arym", "-c", "4", "--loglevel", "INFO"]
-    env_file: .env
+    env_file: .env.production
+    environment:
+      DATABASE_URL: postgresql+psycopg://arym:${POSTGRES_PASSWORD}@db:5432/arym
+      REDIS_URL: redis://redis:6379/0
     depends_on:
-      - redis
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command:
+      ["celery", "-A", "app.worker", "worker", "-Q", "arym", "--loglevel", "INFO", "--concurrency", "2"]
 
-  web:
+  frontend:
     build:
       context: .
+      dockerfile: Dockerfile
       args:
-        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-}
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-/backend-proxy}
+        # BUILD argument, not a run-time environment value: the standalone
+        # server ignores BACKEND_INTERNAL_URL set after the image is built
+        BACKEND_INTERNAL_URL: http://backend:8000
     restart: unless-stopped
-    env_file: .env
-    expose:
-      - "3000"
     depends_on:
-      - api
-
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
+      - backend
     ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
-    depends_on:
-      - web
-      - api
+      - "127.0.0.1:3000:3000"
 
 volumes:
-  redis-data:
-  caddy-data:
-  caddy-config:
+  pgdata:
+  redisdata:

@@ -59,7 +59,11 @@ export type ViewType =
   // screen hop; params.org_id carries the organisation. The full admin
   // console (org mode) stays reachable from the page's "Open full admin
   // console" button — ADDITIVE, every older view is untouched.
-  | "super-org";
+  | "super-org"
+  // ARYM Bench — the freelance recruiter network (spec v1, 26-Nov): the
+  // manager's network console AND the freelancer's restricted portal share
+  // this view; the component picks the face from the logged-in role. ADDITIVE.
+  | "network";
 
 /** v89 — which org the super admin has "switched into" (org mode).
  *  null = platform console; set = the super admin is viewing that org's

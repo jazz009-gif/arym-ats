@@ -1,0 +1,28 @@
+# ARYM ATS frontend systemd unit — Next.js 16 standalone (Node.js)
+# cp deploy/arym-frontend.service /etc/systemd/system/ && systemctl daemon-reload
+# NOTE: NEXT_PUBLIC_API_BASE_URL aur BACKEND_INTERNAL_URL dono build ke waqt fix
+# ho jaate hain — frontend ko `BACKEND_INTERNAL_URL=http://127.0.0.1:8000
+# NEXT_PUBLIC_API_BASE_URL=/backend-proxy npm run build` se build karo. Niche
+# wali Environment line sirf record ke liye hai (standalone server use nahi padhta).
+[Unit]
+Description=ARYM ATS frontend (Next.js standalone, Node.js)
+After=network-online.target arym-backend.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=arym
+Group=arym
+WorkingDirectory=/opt/arym/frontend
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=HOSTNAME=127.0.0.1
+Environment=BACKEND_INTERNAL_URL=http://127.0.0.1:8000
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

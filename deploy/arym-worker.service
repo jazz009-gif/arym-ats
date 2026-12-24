@@ -1,0 +1,21 @@
+# ARYM ATS Celery worker systemd unit (ingestion pipeline, DLQ replay)
+# cp deploy/arym-worker.service /etc/systemd/system/ && systemctl daemon-reload
+[Unit]
+Description=ARYM ATS worker (Celery, queue: arym)
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=arym
+Group=arym
+WorkingDirectory=/opt/arym/backend
+EnvironmentFile=/opt/arym/secrets/arym.env
+ExecStart=/opt/arym/backend/.venv/bin/celery -A app.worker worker -Q arym --loglevel INFO --concurrency 2
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

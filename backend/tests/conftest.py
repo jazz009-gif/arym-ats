@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import os
 
-# test environment MUST be set before app modules import (settings/engine bind)
+# test environment MUST be set before app modules import (settings/engine bind).
+# TEST_DATABASE_URL (e.g. postgresql+psycopg://...) runs the whole suite on
+# Postgres for parity checks; default stays in-memory SQLite for speed.
 os.environ.update({
     "ENV": "local",
-    "DATABASE_URL": "sqlite://",
+    "DATABASE_URL": os.environ.get("TEST_DATABASE_URL", "sqlite://"),
     "SECRET_KEY": "test-secret-key-0123456789abcdef0123456789abcdef",
     "SENSITIVE_DATA_KEY": "test-sensitive-key-0123456789abcdef012345",
     "CORS_ORIGINS": "http://localhost:3000",

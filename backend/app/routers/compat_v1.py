@@ -11,6 +11,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+from argon2 import PasswordHasher
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import or_, select
@@ -26,6 +27,7 @@ from app.models import (
     FileRecord,
     Job,
     Organization,
+    Placement,
     PlatformStaff,
     Submission,
     User,
@@ -60,11 +62,18 @@ def _frontend_user(db: Session, kind: str, email: str, role: str) -> dict:
     if user is None:
         raise HTTPException(401, "Account not found")
     org = db.get(Organization, user.organization_id) if user.organization_id else None
+    # v139 — SECONDARY ADMIN badge: the owner's zip stores the secondary-admin
+    # list on the org (feature_overrides.secondary_admin_emails); the stored
+    # role stays recruiter. Resolved at login/me so the shell routes them to
+    # the permission-gated admin row, same as the mock did.
+    overrides = (org.feature_overrides or {}) if org is not None else {}
+    is_secondary = user.email in (overrides.get("secondary_admin_emails") or [])
     return {
         "id": user.id, "email": user.email,
         "first_name": user.first_name, "last_name": user.last_name,
         "role": user.role, "organization_id": user.organization_id or "",
         "organization_name": org.name if org else "", "is_active": user.is_active,
+        "is_secondary_admin": is_secondary,
     }
 
 
@@ -186,7 +195,7 @@ def _job_dict(db: Session, j: Job, submission_counts: dict[str, int]) -> dict:
         "start_date": None,
         "end_date": None,
         "guaranteed_hours": None,
-        "weekly_pay": None,
+        "weekly_pay": j.weekly_pay or None,
         "bill_rate": None,
         "duration": None,
         "openings": 1,
@@ -195,6 +204,8 @@ def _job_dict(db: Session, j: Job, submission_counts: dict[str, int]) -> dict:
         "is_hot": False,
         "posted_at": _iso(j.posted_date),
         "submission_count": submission_counts.get(j.id, 0),
+        "network_visible": bool(j.network_visible),
+        "network_commission": j.network_commission or "",
         "assigned_to": [],
         "assigned_names": [],
         "created_at": _iso(j.created_at),
@@ -269,6 +280,7 @@ class JobIn(BaseModel):
     openings: int | None = None
     status: str | None = None
     is_hot: bool | None = None
+    weekly_pay: str | None = None
 
 
 def _find_or_create_client(db: Session, org: str, name: str) -> Client:
@@ -307,6 +319,8 @@ def _apply_job_payload(db: Session, org: str, j: Job, body: JobIn) -> None:
         j.status = body.status
     if body.bill_rate is not None:
         j.pay_rate = str(body.bill_rate)
+    if body.weekly_pay is not None:
+        j.weekly_pay = body.weekly_pay
 
 
 @router.post("/jobs", status_code=201)
@@ -484,6 +498,7 @@ def _recruiter_name(db: Session, recruiter_id: str | None) -> str | None:
 
 
 # doc kind → the boolean flag the recruiter app's profile-completeness gate reads
+
 _DOC_FLAG_KINDS = {
     "resume": "has_resume",
     "dl": "has_dl",
@@ -1297,7 +1312,7 @@ def _notes_of(s: Submission) -> list[dict]:
 
 def _actor(db: Session, auth: AuthContext) -> tuple[str, str]:
     name = _recruiter_name(db, auth.user_id) or auth.email
-    role = auth.role if auth.role in ("recruiter", "manager", "admin") else "admin"
+    role = auth.role if auth.role in ("recruiter", "manager", "admin", "freelancer") else "admin"
     return name, role
 
 
@@ -1375,6 +1390,8 @@ def _submission_dict(db: Session, s: Submission) -> dict:
         "internal_job_id": internal_id,
         "stage": stage,
         "status": "withdrawn" if s.status == "withdrawn" else "active",
+        "source": s.source or "agency",
+        "split_pct": float(s.split_pct) if s.split_pct is not None else None,
         "notes": s.notes or None,
         "activity_notes": notes,
         # snapshot frozen at submit time; rows older than the column read the
@@ -1849,6 +1866,21 @@ def submission_update_stage(submission_id: str, body: StageIn, db: Session = Dep
     if stage != old:
         s.status = stage
         _log(db, auth, s, f"Stage moved: {_STAGE_LABELS[old]} → {_STAGE_LABELS[stage]}", kind="submission.moved")
+        # the source freelancer's bell follows THEIR submissions' stage moves
+        if (s.source or "") == "freelancer":
+            cand = db.get(Candidate, s.candidate_id)
+            job = db.get(Job, s.job_id)
+            cname = f"{cand.first_name} {cand.last_name}" if cand else "Your candidate"
+            db.add(Activity(
+                organization_id=s.organization_id, actor_id=auth.user_id, kind="bench.stage_moved",
+                summary=f"{cname} moved to {stage} on {job.title if job else 'the shared job'}.",
+                meta={
+                    "notify_user_id": s.recruiter_id,
+                    "title": f"{cname} → {stage}",
+                    "description": f"{job.title if job else 'Your submission'} — stage is now {_STAGE_LABELS[stage]}.",
+                    "job_id": s.job_id, "submission_id": s.id,
+                },
+            ))
         if stage == "PLACED":
             _close_other_submissions(db, auth, s)
         return _finish(db, s)
@@ -2112,13 +2144,62 @@ def submission_set_packet_sections(submission_id: str, body: PacketSectionsIn, d
 # -------------------- ancillary stubs (bell, tasks, maintenance, crash) ----
 
 @router.get("/notifications")
-def notifications(auth: AuthContext = Depends(require_auth)) -> dict:
-    return {"items": [], "unread_count": 0}
+def notifications(db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
+    """The bell feed — Activity rows explicitly addressed to ME
+    (meta.notify_user_id). Bench events (questions, weekly-gross negotiations,
+    responses, stage moves, split agreements) write these rows; read state
+    lives in meta.read so no extra table is needed."""
+    org = org_scope(auth)
+    rows = (
+        db.query(Activity)
+        .filter(Activity.organization_id == org)
+        .order_by(Activity.created_at.desc())
+        .limit(400)
+        .all()
+    )
+    items: list[dict] = []
+    unread = 0
+    for a in rows:
+        m = dict(a.meta or {})
+        if m.get("notify_user_id") != auth.user_id:
+            continue
+        if not m.get("read"):
+            unread += 1
+        items.append({
+            "id": a.id,
+            "type": a.kind,
+            "title": m.get("title") or a.summary[:120],
+            "description": m.get("description"),
+            "job_id": m.get("job_id"),
+            "submission_id": m.get("submission_id"),
+            "created_at": _iso(a.created_at),
+        })
+        if len(items) >= 50:
+            break
+    return {"items": items, "unread_count": unread}
 
 
 @router.post("/notifications/read-all")
-def notifications_read_all(auth: AuthContext = Depends(require_auth)) -> dict:
-    return {"ok": True}
+def notifications_read_all(db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
+    """Mark every notification addressed to me as read (meta.read = true)."""
+    org = org_scope(auth)
+    rows = (
+        db.query(Activity)
+        .filter(Activity.organization_id == org)
+        .order_by(Activity.created_at.desc())
+        .limit(400)
+        .all()
+    )
+    changed = 0
+    for a in rows:
+        m = dict(a.meta or {})
+        if m.get("notify_user_id") == auth.user_id and not m.get("read"):
+            m["read"] = True
+            a.meta = m
+            changed += 1
+    if changed:
+        db.commit()
+    return {"ok": True, "marked": changed}
 
 
 @router.get("/tasks")
@@ -2171,3 +2252,578 @@ def manager_recruiters(db: Session = Depends(get_db), auth: AuthContext = Depend
 @router.get("/clients/coversheets")
 def client_coversheets(auth: AuthContext = Depends(require_auth)) -> dict:
     return {"items": []}
+
+
+# -------------------- ARYM Bench (freelance recruiter network, spec v1) --------------------
+# docs/ARYM_Freelancer_Network_Spec_v1.md — an invited freelancer (role=
+# "freelancer", an org-scoped User like everyone else) sees ONLY the jobs the
+# agency flagged network_visible (limited field set: no client names, no
+# internal counts), submits candidates (basic fields only — the sensitive
+# vault is never touched), and tracks their own submissions. The candidate
+# always lives in the agency org; the freelancer is just the source, so
+# tenant isolation is unchanged. The agency reviews via the EXISTING stage
+# workflow and records the fee split on the row; money moves off-platform.
+
+
+def _require_management(auth: AuthContext) -> None:
+    if auth.role not in _MANAGEMENT_ROLES:
+        raise HTTPException(403, "Manager or admin only")
+
+
+def _require_freelancer(auth: AuthContext) -> None:
+    if auth.role != "freelancer":
+        raise HTTPException(403, "Freelancer account required")
+
+
+_PASSWORD_HASHER = PasswordHasher()
+
+
+class FreelancerInviteIn(BaseModel):
+    email: str
+    first_name: str | None = None
+    last_name: str | None = None
+
+
+@router.get("/manager/network/freelancers")
+def manager_network_freelancers(db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
+    """The agency's invited freelance recruiters + how much they've submitted."""
+    _require_management(auth)
+    org = org_scope(auth)
+    users = (
+        db.query(User)
+        .filter(User.organization_id == org, User.role == "freelancer", User.is_active.is_(True))
+        .order_by(User.created_at.desc())
+        .all()
+    )
+    items = []
+    for u in users:
+        submitted = (
+            db.query(Submission)
+            .filter(
+                Submission.organization_id == org,
+                Submission.recruiter_id == u.id,
+                Submission.source == "freelancer",
+            )
+            .count()
+        )
+        items.append({
+            "id": u.id,
+            "name": f"{u.first_name} {u.last_name}".strip(),
+            "email": u.email,
+            "submissions_count": submitted,
+            "invited_at": _iso(u.created_at),
+        })
+    return {"items": items, "total": len(items)}
+
+
+@router.post("/manager/network/freelancers", status_code=201)
+def manager_network_freelancers_invite(body: FreelancerInviteIn, db: Session = Depends(get_db),
+                                       auth: AuthContext = Depends(require_auth)) -> dict:
+    """Invite a freelance recruiter: creates the org-scoped user (role=
+    "freelancer") and returns the ONE-TIME temp password — no email plumbing
+    in v1, the manager hands it over (spec flow step 2)."""
+    _require_management(auth)
+    org = org_scope(auth)
+    email = (body.email or "").strip().lower()
+    if not email or "@" not in email:
+        raise HTTPException(400, "Valid email is required")
+    if db.scalar(select(User).where(User.email == email)) is not None:
+        raise HTTPException(409, "Email already in use")
+    temp_password = "Bench" + uuid4().hex[:8] + "!7"
+    u = User(
+        organization_id=org,
+        email=email,
+        password_hash=_PASSWORD_HASHER.hash(temp_password),
+        first_name=(body.first_name or "").strip() or email.split("@")[0].title(),
+        last_name=(body.last_name or "").strip(),
+        role="freelancer",
+    )
+    db.add(u)
+    db.flush()
+    db.add(Activity(organization_id=org, actor_id=auth.user_id, kind="network.freelancer_invited",
+                    summary=f"Freelance recruiter invited: {email}"))
+    db.commit()
+    db.refresh(u)
+    return {
+        "id": u.id,
+        "email": u.email,
+        "role": u.role,
+        "name": f"{u.first_name} {u.last_name}".strip(),
+        "temp_password": temp_password,
+    }
+
+
+class NetworkToggleIn(BaseModel):
+    network_visible: bool | None = None
+    commission: str | None = None
+
+
+@router.post("/jobs/{job_id}/network")
+def job_network_toggle(job_id: str, body: NetworkToggleIn, db: Session = Depends(get_db),
+                       auth: AuthContext = Depends(require_auth)) -> dict:
+    """Manager shares an unfilled job with the freelance bench (or unshares
+    it) and records the commission note freelancers will see (flow step 1)."""
+    _require_management(auth)
+    org = org_scope(auth)
+    j = _get_org_job(db, org, job_id)
+    if body.network_visible is not None:
+        j.network_visible = body.network_visible
+        db.add(Activity(
+            organization_id=org, actor_id=auth.user_id, kind="network.job_toggled",
+            summary=("Job shared with ARYM Bench: " if body.network_visible else "Job unshared from ARYM Bench: ") + j.title,
+        ))
+    if body.commission is not None:
+        j.network_commission = body.commission
+    db.commit()
+    db.refresh(j)
+    counts: dict[str, int] = {}
+    for s in db.query(Submission).filter(Submission.organization_id == org).all():
+        counts[s.job_id] = counts.get(s.job_id, 0) + 1
+    return _job_dict(db, j, counts)
+
+
+@router.get("/network/jobs")
+def network_jobs(db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
+    """Freelancer view of the bench (flow step 3): ONLY open + network-shared
+    jobs of their own org. Owner's v2 rule: the freelancer sees the WEEKLY PAY
+    and the CLIENT'S NOTES (never the internal hourly band) — the job feed is
+    still limited to shared + open rows."""
+    _require_freelancer(auth)
+    org = org_scope(auth)
+    rows = (
+        db.query(Job)
+        .filter(Job.organization_id == org, Job.network_visible.is_(True), Job.status == "open")
+        .order_by(Job.created_at.desc())
+        .all()
+    )
+    items = []
+    for j in rows:
+        client = db.get(Client, j.client_id) if j.client_id else None
+        items.append({
+            "id": j.id,
+            "title": j.title,
+            "description": j.description or None,
+            "profession": j.discipline or None,
+            "location": ", ".join(p for p in (j.city, j.state) if p) or None,
+            "weekly_pay": j.weekly_pay or None,
+            "client_name": client.name if client else None,
+            "client_notes": (client.notes or None) if client else None,
+            "commission": j.network_commission or None,
+            "posted_at": _iso(j.posted_date),
+        })
+    return {"items": items, "total": len(items)}
+
+
+class NetworkSubmitIn(BaseModel):
+    first_name: str
+    last_name: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    discipline: str | None = None
+    specialty: str | None = None
+    city: str | None = None
+    state: str | None = None
+    notes: str | None = None
+    resume_file_name: str | None = None
+
+
+@router.post("/network/jobs/{job_id}/submit", status_code=201)
+def network_job_submit(job_id: str, body: NetworkSubmitIn, db: Session = Depends(get_db),
+                       auth: AuthContext = Depends(require_auth)) -> dict:
+    """Freelancer submits a candidate (flow step 3). The candidate is created
+    INSIDE the agency org (source = the freelancer); vault fields are never
+    collected, so tenant isolation and the sensitive-data rules are intact."""
+    _require_freelancer(auth)
+    org = org_scope(auth)
+    if not (body.first_name or "").strip():
+        raise HTTPException(400, "First name is required")
+    job = db.query(Job).filter(
+        Job.id == job_id,
+        Job.organization_id == org,
+        Job.network_visible.is_(True),
+        Job.status == "open",
+    ).first()
+    if job is None:
+        raise HTTPException(404, "Shared job not found")
+    email = (body.email or "").strip().lower()
+    if email:
+        dup_ids = [
+            c.id for c in db.query(Candidate.id)
+            .filter(Candidate.organization_id == org, Candidate.email == email)
+            .all()
+        ]
+        if dup_ids:
+            clash = db.query(Submission).filter(
+                Submission.organization_id == org,
+                Submission.job_id == job.id,
+                # dup_ids are already the id strings (c.id above) — indexing
+                # them again would match single characters, never a row
+                Submission.candidate_id.in_(dup_ids),
+            ).first()
+            if clash:
+                raise HTTPException(409, "This candidate is already submitted to this job")
+    name, _ = _actor(db, auth)
+    c = Candidate(
+        organization_id=org,
+        first_name=body.first_name.strip(),
+        last_name=(body.last_name or "").strip(),
+        email=email,
+        phone=(body.phone or "").strip(),
+        discipline=(body.discipline or "").strip(),
+        specialty=(body.specialty or "").strip(),
+        city=(body.city or "").strip(),
+        state=(body.state or "").strip().upper()[:4],
+        status="new",
+        recruiter_id=auth.user_id,
+        created_by_id=auth.user_id,
+        notes=(body.notes or "").strip(),
+        profile_data={
+            "source": "freelancer",
+            "freelancer_id": auth.user_id,
+            "freelancer_name": name,
+            "resume_file_name": (body.resume_file_name or "").strip() or None,
+        },
+    )
+    db.add(c)
+    db.flush()
+    s = Submission(
+        organization_id=org,
+        candidate_id=c.id,
+        job_id=job.id,
+        recruiter_id=auth.user_id,
+        status="NEW",
+        source="freelancer",
+        # deal sheet frozen at submit time, same as the agency flow
+        meta={
+            "deal_sheet": _deal_snapshot(db, job),
+            "deal_sheet_saved_by": name,
+            "deal_sheet_saved_at": _now().isoformat(),
+            "deal_sheet_changes": [],
+        },
+    )
+    db.add(s)
+    db.flush()
+    _log(db, auth, s, f"Freelancer submission received from {name} — awaiting agency review.",
+         kind="submission.created")
+    _sync_candidate_status(db, c)
+    db.commit()
+    db.refresh(s)
+    return {"submission_id": s.id, "candidate_id": c.id, "job_id": job.id,
+            "stage": "NEW", "status": "active"}
+
+
+@router.get("/network/my-submissions")
+def network_my_submissions(db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
+    """The freelancer's OWN submissions — status view only (flow steps 3-5).
+    Agency internals (deal-sheet math, client names, internal notes) are
+    deliberately NOT exposed."""
+    _require_freelancer(auth)
+    org = org_scope(auth)
+    rows = (
+        db.query(Submission)
+        .filter(
+            Submission.organization_id == org,
+            Submission.recruiter_id == auth.user_id,
+            Submission.source == "freelancer",
+        )
+        .order_by(Submission.created_at.desc())
+        .all()
+    )
+    items = []
+    for s in rows:
+        job = db.get(Job, s.job_id)
+        cand = db.get(Candidate, s.candidate_id)
+        stage = _stage_for(s.status)
+        if s.status == "withdrawn":
+            stage = _meta_of(s).get("withdrawn_from_stage") or stage
+        m = _meta_of(s)
+        ds = m.get("deal_sheet") or {}
+        try:
+            gross = float(ds.get("weekly_gross_pay") or 0)
+        except (TypeError, ValueError):
+            gross = 0.0
+        split = float(s.split_pct) if s.split_pct is not None else None
+        items.append({
+            "id": s.id,
+            "candidate_name": f"{cand.first_name} {cand.last_name}" if cand else None,
+            "job_title": job.title if job else None,
+            "job_location": (", ".join(p for p in (job.city, job.state) if p) or None) if job else None,
+            "stage": stage,
+            "status": "withdrawn" if s.status == "withdrawn" else "active",
+            # the manager-wala view: split + timeline + the money math
+            "split_pct": split,
+            "weekly_gross": gross or None,
+            "weekly_earning": (round(gross * split / 100.0, 2) if split and gross else None),
+            "activity_notes": list(m.get("activity_notes") or [])[-3:],
+            "created_at": _iso(s.created_at),
+            "updated_at": _iso(s.updated_at),
+        })
+    return {"items": items, "total": len(items)}
+
+
+class SplitIn(BaseModel):
+    split_pct: float
+
+
+@router.patch("/submissions/{submission_id}/split")
+def submission_set_split(submission_id: str, body: SplitIn, db: Session = Depends(get_db),
+                         auth: AuthContext = Depends(require_auth)) -> dict:
+    """Record the split-fee agreement on a network submission (flow steps
+    4-5): the freelancer gets split_pct, the agency keeps 100 − split_pct.
+    Accept/Reject itself is the existing stage workflow."""
+    _require_management(auth)
+    org = org_scope(auth)
+    s = _get_org_submission(db, org, submission_id)
+    if not (0 < body.split_pct < 100):
+        raise HTTPException(400, "split_pct must be between 0 and 100")
+    s.split_pct = body.split_pct
+    agency_pct = round(100.0 - body.split_pct, 2)
+    _log(db, auth, s,
+         f"Split agreement recorded — freelancer {body.split_pct:g}% / agency {agency_pct:g}%.",
+         kind="submission.split")
+    # the freelancer's bell learns their share the moment it is recorded
+    if (s.source or "") == "freelancer":
+        job = db.get(Job, s.job_id)
+        db.add(Activity(
+            organization_id=s.organization_id, actor_id=auth.user_id, kind="bench.split_recorded",
+            summary=f"Split agreement recorded — {body.split_pct:g}% of the weekly gross is yours.",
+            meta={
+                "notify_user_id": s.recruiter_id,
+                "title": f"Split recorded — {body.split_pct:g}% your share",
+                "description": f"{job.title if job else 'Your submission'} — {body.split_pct:g}% freelancer / {agency_pct:g}% agency.",
+                "job_id": s.job_id, "submission_id": s.id,
+            },
+        ))
+    return _finish(db, s)
+
+
+# ---- bench v2 (owner request): questions, weekly-gross negotiation, the ----
+# ---- poster's inbox and the freelancer's earnings board               ----
+
+
+def _job_bench_target(db: Session, job: Job) -> str | None:
+    """Who receives bench questions / negotiations for a job — whoever POSTED
+    it, falling back to the org's first active admin."""
+    if job.created_by_id:
+        return job.created_by_id
+    admin = (
+        db.query(User)
+        .filter(User.organization_id == job.organization_id, User.role == "admin", User.is_active.is_(True))
+        .first()
+    )
+    return admin.id if admin else None
+
+
+def _get_shared_job(db: Session, org: str, job_id: str) -> Job:
+    job = db.query(Job).filter(
+        Job.id == job_id,
+        Job.organization_id == org,
+        Job.network_visible.is_(True),
+        Job.status == "open",
+    ).first()
+    if job is None:
+        raise HTTPException(404, "Shared job not found")
+    return job
+
+
+class BenchQuestionIn(BaseModel):
+    question: str
+
+
+@router.post("/network/jobs/{job_id}/questions", status_code=201)
+def network_job_question(job_id: str, body: BenchQuestionIn, db: Session = Depends(get_db),
+                         auth: AuthContext = Depends(require_auth)) -> dict:
+    """The Ask Question button: the freelancer's question lands on the
+    dashboard + bell of the admin who posted the job."""
+    _require_freelancer(auth)
+    org = org_scope(auth)
+    question = (body.question or "").strip()
+    if not question:
+        raise HTTPException(400, "Question is required")
+    job = _get_shared_job(db, org, job_id)
+    target = _job_bench_target(db, job)
+    if target is None:
+        raise HTTPException(409, "No agency receiver configured for this job")
+    name, _ = _actor(db, auth)
+    a = Activity(
+        organization_id=org, actor_id=auth.user_id, kind="bench.question",
+        summary=f"Question on {job.title}: {question}",
+        meta={
+            "title": f"Question from {name}",
+            "description": f"{job.title} — {question}",
+            "posted_by": target, "notify_user_id": target,
+            "job_id": job.id, "job_title": job.title,
+            "freelancer_id": auth.user_id, "freelancer_name": name,
+            "question": question, "status": "open",
+        },
+    )
+    db.add(a)
+    db.commit()
+    db.refresh(a)
+    return {"id": a.id, "status": "open"}
+
+
+class BenchNegotiateIn(BaseModel):
+    proposed_weekly_gross: str
+    note: str | None = None
+
+
+@router.post("/network/jobs/{job_id}/negotiate", status_code=201)
+def network_job_negotiate(job_id: str, body: BenchNegotiateIn, db: Session = Depends(get_db),
+                          auth: AuthContext = Depends(require_auth)) -> dict:
+    """The Negotiate Weekly Gross button: the freelancer proposes a number; it
+    lands on the job poster's dashboard + bell to accept or decline."""
+    _require_freelancer(auth)
+    org = org_scope(auth)
+    proposed = (body.proposed_weekly_gross or "").strip()
+    if not proposed:
+        raise HTTPException(400, "Proposed weekly gross is required")
+    job = _get_shared_job(db, org, job_id)
+    target = _job_bench_target(db, job)
+    if target is None:
+        raise HTTPException(409, "No agency receiver configured for this job")
+    name, _ = _actor(db, auth)
+    a = Activity(
+        organization_id=org, actor_id=auth.user_id, kind="bench.negotiation",
+        summary=f"Weekly-gross negotiation on {job.title}: {proposed}",
+        meta={
+            "title": f"Weekly-gross negotiation from {name}",
+            "description": f"{job.title} — proposed {proposed} (posted: {job.weekly_pay or 'n/a'})",
+            "posted_by": target, "notify_user_id": target,
+            "job_id": job.id, "job_title": job.title,
+            "freelancer_id": auth.user_id, "freelancer_name": name,
+            "current_weekly": job.weekly_pay or None,
+            "proposed_weekly_gross": proposed,
+            "note": (body.note or "").strip() or None,
+            "status": "open",
+        },
+    )
+    db.add(a)
+    db.commit()
+    db.refresh(a)
+    return {"id": a.id, "status": "open"}
+
+
+@router.get("/network/inbox")
+def network_inbox(db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
+    """The poster's bench inbox — questions + weekly-gross negotiations on the
+    jobs I posted. Drives the dashboard card and the bell badge."""
+    _require_management(auth)
+    org = org_scope(auth)
+    rows = (
+        db.query(Activity)
+        .filter(Activity.organization_id == org, Activity.kind.in_(("bench.question", "bench.negotiation")))
+        .order_by(Activity.created_at.desc())
+        .limit(300)
+        .all()
+    )
+    items = []
+    for a in rows:
+        m = dict(a.meta or {})
+        if m.get("posted_by") != auth.user_id:
+            continue
+        items.append({
+            "id": a.id,
+            "kind": "question" if a.kind == "bench.question" else "negotiation",
+            "status": m.get("status") or "open",
+            "job_id": m.get("job_id"),
+            "job_title": m.get("job_title"),
+            "freelancer_name": m.get("freelancer_name"),
+            "question": m.get("question"),
+            "current_weekly": m.get("current_weekly"),
+            "proposed_weekly_gross": m.get("proposed_weekly_gross"),
+            "note": m.get("note"),
+            "response": m.get("response"),
+            "created_at": _iso(a.created_at),
+        })
+    return {"items": items, "total": len(items)}
+
+
+class BenchRespondIn(BaseModel):
+    action: str  # answered | accepted | declined
+    response: str | None = None
+
+
+@router.post("/network/inbox/{activity_id}/respond")
+def network_inbox_respond(activity_id: str, body: BenchRespondIn, db: Session = Depends(get_db),
+                          auth: AuthContext = Depends(require_auth)) -> dict:
+    """Answer a freelancer question / accept-decline a weekly-gross
+    negotiation — the decision lands on the freelancer's bell."""
+    _require_management(auth)
+    org = org_scope(auth)
+    a = db.get(Activity, activity_id)
+    if a is None or a.organization_id != org or a.kind not in ("bench.question", "bench.negotiation"):
+        raise HTTPException(404, "Inbox item not found")
+    m = dict(a.meta or {})
+    if m.get("posted_by") != auth.user_id:
+        raise HTTPException(404, "Inbox item not found")
+    action = (body.action or "").strip().lower()
+    valid = ("answered",) if a.kind == "bench.question" else ("accepted", "declined")
+    if action not in valid:
+        raise HTTPException(400, f"Action must be one of: {', '.join(valid)}")
+    name, _ = _actor(db, auth)
+    is_question = a.kind == "bench.question"
+    m["status"] = "answered" if is_question else action
+    m["action"] = action
+    m["response"] = (body.response or "").strip() or None
+    m["responded_by"] = name
+    m["responded_at"] = _now().isoformat()
+    a.meta = m
+    label = "question" if is_question else f"weekly-gross negotiation ({m.get('proposed_weekly_gross') or '—'})"
+    db.add(Activity(
+        organization_id=org, actor_id=auth.user_id, kind="bench.response",
+        summary=f"{name} {action} your {label} on {m.get('job_title')}.",
+        meta={
+            "notify_user_id": m.get("freelancer_id"),
+            "title": "Answer to your question" if is_question else f"Negotiation {action}",
+            "description": f"{m.get('job_title')} — {m.get('response') or action}",
+            "job_id": m.get("job_id"),
+        },
+    ))
+    db.commit()
+    return {"id": a.id, "status": m["status"], "action": action}
+
+
+@router.get("/network/my-stats")
+def network_my_stats(db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
+    """The freelancer's earnings board — everything EXCEPT the recruiter
+    funnel: active placements earning now, onboarding, offered, backed out,
+    plus the rest still in review. Weekly earning = the deal sheet frozen at
+    submit time (weekly gross) × the recorded split."""
+    _require_freelancer(auth)
+    org = org_scope(auth)
+    rows = (
+        db.query(Submission)
+        .filter(
+            Submission.organization_id == org,
+            Submission.recruiter_id == auth.user_id,
+            Submission.source == "freelancer",
+        )
+        .all()
+    )
+    buckets = {name: {"count": 0, "weekly_earning": 0.0}
+               for name in ("active", "onboarding", "offered", "backed_out", "in_review")}
+    for s in rows:
+        ds = _meta_of(s).get("deal_sheet") or {}
+        try:
+            gross = float(ds.get("weekly_gross_pay") or 0)
+        except (TypeError, ValueError):
+            gross = 0.0
+        split = float(s.split_pct) if s.split_pct is not None else None
+        earn = round(gross * split / 100.0, 2) if split else 0.0
+        stage = _stage_for(s.status)
+        if s.status == "withdrawn" or stage == "REJECTED":
+            b = "backed_out"
+        elif stage == "OFFER":
+            b = "offered"
+        elif stage == "PLACED":
+            has_active = db.query(Placement).filter(
+                Placement.submission_id == s.id, Placement.status == "active",
+            ).first() is not None
+            b = "active" if has_active else "onboarding"
+        else:
+            b = "in_review"
+        buckets[b]["count"] += 1
+        buckets[b]["weekly_earning"] = round(buckets[b]["weekly_earning"] + earn, 2)
+    total = round(sum(v["weekly_earning"] for v in buckets.values()), 2)
+    return {**buckets, "total_weekly_earning": total}

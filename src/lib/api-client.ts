@@ -157,7 +157,15 @@ export async function apiFetch<T>(
     try {
       const body = await resp.json();
       detail = body.detail || detail;
-    } catch {}
+    } catch {
+      // A 5xx answer without a JSON body does not come from the API itself: the
+      // web server could not reach it (the backend is not running). Say that,
+      // otherwise every login only shows "Request failed".
+      if (resp.status >= 500) {
+        detail = `The API server did not answer (HTTP ${resp.status}).`;
+        if (process.env.NODE_ENV === "development") detail += " Start the app with: npm run dev";
+      }
+    }
     throw new ApiError(resp.status, detail);
   }
 
@@ -167,6 +175,147 @@ export async function apiFetch<T>(
 
 // ==================== MOCK ROUTER (sandbox only) ====================
 // Maps URL paths to mock adapter calls — same response contracts as FastAPI
+
+// ==================== v172 — FREELANCERS (sandbox mock) ====================
+// The freelancer bench pool for mock mode — localStorage-backed, the same
+// contract as app/routers/freelancers.py (Paginated envelope + status counts).
+
+interface FreelancerMockRow {
+  id: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string;
+  discipline: string;
+  city: string;
+  state: string;
+  hourly_rate: string;
+  status: string;
+  notes: string;
+  created_by_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+const FREELANCER_STATUSES = ["active", "paused", "offboarded"];
+
+function readFreelancerRows(): FreelancerMockRow[] {
+  if (typeof window === "undefined") return [];
+  try {
+    return JSON.parse(localStorage.getItem("ats_freelancers_mock") || "[]") as FreelancerMockRow[];
+  } catch {
+    return [];
+  }
+}
+
+function saveFreelancerRows(rows: FreelancerMockRow[]) {
+  if (typeof window !== "undefined") {
+    localStorage.setItem("ats_freelancers_mock", JSON.stringify(rows));
+  }
+}
+
+function freelancerDict(r: FreelancerMockRow) {
+  return {
+    id: r.id,
+    first_name: r.first_name,
+    last_name: r.last_name,
+    name: `${r.first_name} ${r.last_name}`.trim(),
+    email: r.email || null,
+    phone: r.phone || null,
+    discipline: r.discipline || null,
+    location: [r.city, r.state].filter(Boolean).join(", ") || null,
+    city: r.city || null,
+    state: r.state || null,
+    hourly_rate: r.hourly_rate || null,
+    status: r.status,
+    notes: r.notes || null,
+    created_by_id: r.created_by_id,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+  };
+}
+
+function freelancerMock(
+  method: string,
+  segments: string[],
+  params: Record<string, string>,
+  body: any
+): unknown {
+  const rows = readFreelancerRows();
+  const now = new Date().toISOString();
+  const uid = () => `fl-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+
+  // GET /freelancers — list with status chips + search + pagination
+  if (!segments[1] && method === "GET") {
+    let filtered = [...rows];
+    if (params.status) filtered = filtered.filter((r) => r.status === params.status);
+    if (params.q) {
+      const needle = params.q.toLowerCase();
+      filtered = filtered.filter((r) =>
+        `${r.first_name} ${r.last_name} ${r.email} ${r.discipline}`.toLowerCase().includes(needle)
+      );
+    }
+    const counts: Record<string, number> = { all: rows.length };
+    for (const s of FREELANCER_STATUSES) counts[s] = rows.filter((r) => r.status === s).length;
+    const page = Math.max(1, Number(params.page) || 1);
+    const page_size = Math.max(1, Math.min(Number(params.page_size) || 25, 500));
+    const items = filtered.slice((page - 1) * page_size, page * page_size);
+    return { items: items.map(freelancerDict), total: filtered.length, page, page_size, counts };
+  }
+
+  // POST /freelancers — create
+  if (!segments[1] && method === "POST") {
+    const first = (body.first_name || "").trim();
+    const last = (body.last_name || "").trim();
+    if (!first || !last) throw new ApiError(400, "First and last name are required");
+    if (body.status !== undefined && body.status !== null && !FREELANCER_STATUSES.includes(body.status)) {
+      throw new ApiError(400, "Unknown status");
+    }
+    const row: FreelancerMockRow = {
+      id: uid(),
+      first_name: first,
+      last_name: last,
+      email: (body.email || "").trim(),
+      phone: (body.phone || "").trim(),
+      discipline: (body.discipline || "").trim(),
+      city: (body.city || "").trim(),
+      state: (body.state || "").trim().toUpperCase().slice(0, 4),
+      hourly_rate: (body.hourly_rate || "").trim(),
+      status: body.status || "active",
+      notes: body.notes || "",
+      created_by_id: null,
+      created_at: now,
+      updated_at: now,
+    };
+    rows.unshift(row);
+    saveFreelancerRows(rows);
+    return freelancerDict(row);
+  }
+
+  // /freelancers/:id — get + PATCH (profile fields + the status lifecycle)
+  const row = rows.find((r) => r.id === segments[1]);
+  if (!row) throw new ApiError(404, "Not found");
+  if (method === "GET") return freelancerDict(row);
+  if (method === "PATCH") {
+    if (body.status !== undefined && body.status !== null && !FREELANCER_STATUSES.includes(body.status)) {
+      throw new ApiError(400, "Unknown status");
+    }
+    if (body.first_name !== undefined && body.first_name.trim()) row.first_name = body.first_name.trim();
+    if (body.last_name !== undefined && body.last_name.trim()) row.last_name = body.last_name.trim();
+    if (body.email !== undefined) row.email = body.email.trim();
+    if (body.phone !== undefined) row.phone = body.phone.trim();
+    if (body.discipline !== undefined) row.discipline = body.discipline.trim();
+    if (body.city !== undefined) row.city = body.city.trim();
+    if (body.state !== undefined) row.state = body.state.trim().toUpperCase().slice(0, 4);
+    if (body.hourly_rate !== undefined) row.hourly_rate = body.hourly_rate.trim();
+    if (body.notes !== undefined) row.notes = body.notes;
+    if (body.status !== undefined && body.status !== null) row.status = body.status;
+    row.updated_at = now;
+    saveFreelancerRows(rows);
+    return freelancerDict(row);
+  }
+  throw new ApiError(404, `Mock route not found: ${method} /freelancers`);
+}
 
 async function mockRoute<T>(path: string, options: RequestInit = {}): Promise<T> {
   const { mockApi } = await import("@/lib/mock-db");
@@ -212,6 +361,11 @@ async function mockRoute<T>(path: string, options: RequestInit = {}): Promise<T>
     // v157 — /auth/change-password — email code + current password + rotation
     if (segments[0] === "auth" && segments[1] === "change-password" && method === "POST") {
       return (mockApi as any).auth.changePassword(body) as T;
+    }
+    // v172 — /freelancers — the freelancer bench pool (localStorage-backed in
+    // the sandbox; the production router is app/routers/freelancers.py)
+    if (segments[0] === "freelancers") {
+      return freelancerMock(method, segments, params, body) as T;
     }
     // /candidates (list)
     if (segments[0] === "candidates" && !segments[1]) {
