@@ -40,6 +40,14 @@ import { SuperOrgManage } from "@/components/ats/super-admin-views";
 // v90 — billing pages (ADDITIVE: everything above stays as-is)
 import { AdminBilling } from "@/components/ats/admin-views";
 import { SuperBilling, SuperCrashes } from "@/components/ats/super-admin-views";
+// ARYM Bench — the freelance recruiter network (spec v1): manager console +
+// freelancer portal. ADDITIVE: every view above stays exactly as it was.
+import { NetworkPage } from "@/components/ats/network";
+// Bench v2 — the freelancer's three-tab portal (Dashboard earnings board /
+// Jobs feed with weekly pay + client notes / Submissions) and the freelancer
+// directory list (PR #2's external-recruiter bench pool). ADDITIVE.
+import { FreelancerDashboard, FreelancerJobs, FreelancerSubmissions } from "@/components/ats/freelancer-views";
+import { FreelancersList } from "@/components/ats/freelancers-list";
 
 export function AppShell() {
   // v164 — GLOBAL CRASH CAPTURE ("kitne baar crash hua"): every runtime
@@ -79,6 +87,11 @@ export function AppShell() {
   // never bounced — their console is always complete.
   useEffect(() => {
     if (!user) return;
+    // Bench v2 — the freelancer's three tabs; anything else snaps back
+    if (user.role === "freelancer") {
+      if (view !== "dashboard" && view !== "jobs" && view !== "submissions") navigate("dashboard");
+      return;
+    }
     if (user.role === "admin" || user.role === "superadmin") return;
     // v137 — the super-admin PLATFORM views are never for org users: a stale
     // one left in the store by the previous session bounces home.
@@ -112,6 +125,8 @@ export function AppShell() {
   // v89 — the super admin: platform console by default, an org's admin console
   // while "switched into" an organization (org mode). ADDITIVE.
   const isSuper = user.role === "superadmin";
+  // ARYM Bench — the restricted freelancer portal
+  const isFreelancer = user.role === "freelancer";
   const inOrgMode = isSuper && !!superOrg;
   // v138 — may a NON-admin render this admin-console view? The granted tabs
   // (per-person Permissions dialog) render the same admin page the admin
@@ -136,7 +151,10 @@ export function AppShell() {
         {(!isSuper || inOrgMode) && <MaintenanceBanner />}
         <div key={view} className="animate-rise">
               {view === "dashboard" &&
-                (isSuper ? (
+                (isFreelancer ? (
+                  // Bench v2 — the freelancer's earnings board (no recruiter funnel)
+                  <FreelancerDashboard />
+                ) : isSuper ? (
                   // v89 — super admin: org's admin console in org mode, platform overview otherwise
                   inOrgMode ? <AdminOverview /> : <SuperOverview />
                 ) : isAdmin || isSecondaryAdmin ? (
@@ -150,6 +168,16 @@ export function AppShell() {
                 ) : (
                   <Dashboard />
                 ))}
+              {/* Bench v2 — the freelancer's restricted rows: their own stage view
+                  and the shared-jobs feed. Rendered BEFORE the agency pages so a
+                  stale store view can never flash agency data. */}
+              {isFreelancer && view === "submissions" && <FreelancerSubmissions />}
+              {isFreelancer && view === "jobs" && <FreelancerJobs />}
+              {/* ARYM Bench — the manager/admin console (invite freelancers, share
+                  jobs to the network, review bench submissions with the split). */}
+              {!isFreelancer && view === "network" && <NetworkPage />}
+              {/* Freelancer directory (PR #2) — the external-recruiter bench pool */}
+              {view === "freelancers" && <FreelancersList />}
               {/* v51 — the manager opens the SAME stage pages as the recruiter
                   (same filters, same candidate lists) — team-scoped via teamMode */}
               {isManager && view === "funnel" && <FunnelList teamMode />}
@@ -162,7 +190,7 @@ export function AppShell() {
               {/* v137 — the EMPLOYEE's top-bar Submission tab (permission-gated:
                   view_funnel) opens the SAME page without teamMode — their own
                   submissions list, manager scope nahi */}
-              {!isManager && view === "submissions" && <SubmittedList submissionPage />}
+              {!isManager && !isFreelancer && view === "submissions" && <SubmittedList submissionPage />}
               {isManager && view === "onboarding" && <OnboardingList teamMode />}
               {isManager && view === "placement" && <PlacementList teamMode />}
               {!isManager && view === "funnel" && <FunnelList />}
@@ -173,7 +201,7 @@ export function AppShell() {
               {view === "candidates" && <CandidatesList />}
               {view === "candidate-detail" && <CandidateDetail />}
               {view === "candidate-add" && <CandidateForm />}
-              {view === "jobs" && <JobsList />}
+              {!isFreelancer && view === "jobs" && <JobsList />}
               {/* v98 — the standalone job-detail page is GONE for every role:
                   job rows expand in place, Edit opens the pre-filled job form
                   and every exit returns to the Jobs list. */}

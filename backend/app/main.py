@@ -16,7 +16,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.routers import auth, billing, compat_v1, health, ingestion, org, platform, sensitive
+from app.routers import auth, billing, compat_v1, freelancers, health, ingestion, org, platform, sensitive
 from app.settings import settings
 
 logging.basicConfig(level=logging.INFO, format='{"ts":"%(asctime)s","level":"%(levelname)s","msg":"%(message)s"}')
@@ -73,7 +73,9 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,  # explicit allowlist — never "*" in production
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    # PUT added: the freelancer directory / platform update contracts ship PUT
+    # alongside PATCH (report 09 §4 correction) — CORS preflight was 405-ing it.
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-Arym-Signature", "X-Payment-Signature"],
 )
 
@@ -110,6 +112,7 @@ app.include_router(ingestion.router)
 app.include_router(billing.router)
 app.include_router(platform.router)
 app.include_router(compat_v1.router)
+app.include_router(freelancers.router)
 
 
 @app.get("/")

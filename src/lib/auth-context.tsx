@@ -127,8 +127,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify({ email, password }),
       });
       if (!resp.ok) {
-        const body = await resp.json().catch(() => ({}));
-        throw new Error(body.detail || "Login failed");
+        const body = await resp.json().catch(() => ({} as { detail?: string }));
+        // A 5xx answer without a detail from the API means the web server could
+        // not reach the backend (it is not running). Say that — the same way
+        // api-client does — instead of a bare "Login failed".
+        const detail =
+          body.detail ||
+          (resp.status >= 500
+            ? `The API server did not answer (HTTP ${resp.status}).` +
+              (process.env.NODE_ENV === "development" ? " Start the app with: npm run dev" : "")
+            : "Login failed");
+        throw new Error(detail);
       }
       const data = await resp.json();
       const authUser: AuthUser = {

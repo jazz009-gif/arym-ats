@@ -2,7 +2,8 @@
 
 Runs the Next.js recruiter app against the real FastAPI backend (SQLite).
 Demo login: **recruiter@example.com / Recruiter@123** (also manager@example.com /
-Manager@123, admin@example.com / Admin@12345).
+Manager@123, admin@example.com / Admin@12345, and freelancer@example.com /
+Freelancer@123 — the ARYM Bench freelancer portal).
 
 ## 1. Backend (FastAPI, port 8000)
 
@@ -71,6 +72,36 @@ Walkthrough: open http://localhost:3000/login → Sign in (recruiter prefilled)
 → /dashboard (KPIs + funnel cards) → Jobs → Candidates → click a name →
 See Profile.
 
+## 4. ARYM Bench walkthrough (the freelance recruiter network)
+
+The Bench is the built-in freelance bench — freelancers log in on the agency's
+org, see ONLY the network-shared jobs, submit candidates with basic fields,
+and the agency accepts/rejects with a recorded split. Spec:
+`docs/ARYM_Freelancer_Network_Spec_v1.md`.
+
+1. **Manager/admin side** — sign in as `manager@example.com / Manager@123`
+   (or admin) → the top-bar **Bench** tab:
+   - **Network Jobs**: 2 seeded jobs are already shared (ICU 25%, Med-Surg 20%).
+     Toggle any job's Network switch, set the commission %, hit "Save %".
+   - **Freelancers**: invite one by email — a one-time password comes back
+     ONCE (share it yourself; ARYM never emails it). `freelancer@example.com`
+     is already seeded.
+   - **Submissions**: the bench inbox — Accept (records the freelancer's
+     split %; the candidate enters the pipeline as Externally Submitted) or
+     Reject (the freelancer sees your reason).
+2. **Freelancer side** — open a second browser window (or incognito), sign in
+   as `freelancer@example.com / Freelancer@123` → the Bench portal is the ONLY
+   tab: Job Feed (shared jobs + commission, client names confidential) →
+   **Submit candidate** (basic fields only — no SSN/DOB vault fields) →
+   My Submissions (stage + the split once accepted).
+3. Verify the isolation: the freelancer hitting any internal page gets bounced
+   to the Bench; the API refuses `role=freelancer` on every non-bench endpoint
+   (403). The candidate lands in the AGENCY's candidate pool — the freelancer
+   is only the source record.
+
+Bench endpoints live in `backend/app/routers/compat_v1.py` (the
+`/api/v1/bench/*` section); tests in `backend/tests/test_compat_bench.py`.
+
 ## Notes
 
 - The frontend's `/api/v1/*` contract is served by a compatibility router,
@@ -81,7 +112,7 @@ See Profile.
 - To reset the demo data: delete `backend/dev_local.db` and re-run the seed
   command.
 - `dev_local.db` is built by `create_all` (seed), NOT by Alembic, and is
-  stamped to the current head (`c3f8a1d62e90`). After a model change, always
+  stamped to the current head (`a4c7e2d91b30`). After a model change, always
   write the migration — CI runs `alembic upgrade head` on PostgreSQL and
   fails on drift. On this file only, add the column by hand (or reset +
   reseed), then `alembic stamp head`; check with `alembic current` (run from

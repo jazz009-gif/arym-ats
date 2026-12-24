@@ -65,7 +65,23 @@ def current_auth(request: Request, db: Session = Depends(get_db)) -> AuthContext
     return AuthContext("user", user.id, user.organization_id, user.role, user.email)
 
 
-def require_auth(auth: AuthContext = Depends(current_auth)) -> AuthContext:
+def require_auth(request: Request, auth: AuthContext = Depends(current_auth)) -> AuthContext:
+    # ARYM Bench (spec v1) — freelancer accounts may use ONLY the /network/*
+    # bench surface (shared-job feed, submit, own submissions), /auth/me for
+    # session bootstrap, and the split PATCH (the router's management guard
+    # still refuses them there with 403). Every other authenticated endpoint
+    # refuses them, so the internal pipeline, the sensitive vault, billing and
+    # org settings stay invisible.
+    if not auth.is_platform and auth.role == "freelancer":
+        path = request.url.path
+        allowed = (
+            path.startswith("/api/v1/network")
+            or path.rstrip("/") == "/api/v1/auth/me"
+            or path.rstrip("/") in ("/api/v1/notifications", "/api/v1/notifications/read-all")
+            or (path.endswith("/split") and "/submissions/" in path)
+        )
+        if not allowed:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Freelancer accounts are restricted to the ARYM Bench")
     return auth
 
 
@@ -75,7 +91,12 @@ def require_platform(auth: AuthContext = Depends(current_auth)) -> AuthContext:
     return auth
 
 
-_ROLES = {"admin": 3, "manager": 2, "recruiter": 1}
+# ARYM Bench — the freelancer sits BELOW recruiter (level 0): every
+# require_org_role endpoint refuses it even if a future endpoint forgets the
+# bench guard. Levels: freelancer < employee/recruiter < manager < admin.
+# employee rides the recruiter level (owner's zip: plain staff with the staff
+# matrix — reads/works the pipeline, no admin surfaces).
+_ROLES = {"freelancer": 0, "employee": 1, "admin": 3, "manager": 2, "recruiter": 1}
 
 
 def require_org_role(minimum: str):

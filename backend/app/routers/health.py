@@ -1,12 +1,15 @@
 """Phase 10 — health endpoints.
 
 /health/live — process alive; never touches dependencies; no internal detail.
-/health/ready — DB (+ Redis/storage when configured) with booleans; safe to
-expose publicly; secrets and stack traces are never included.
+/health/ready — DB (+ Redis when configured, storage as a configured flag)
+with booleans; safe to expose publicly; secrets and stack traces are never
+included. A configured-but-down dependency makes ready answer 503 so load
+balancers and uptime monitors can react to more than the database alone.
 """
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -40,5 +43,10 @@ def ready(db: Session = Depends(get_db)) -> dict:
             checks["redis"] = False
 
     checks["storage"] = settings.storage_configured  # configured ≠ live-checked; no bucket probe from a public endpoint
-    ok = all([checks["database"]])
-    return {"status": "ok" if ok else "degraded", "checks": checks, "env": settings.env}
+    ok = checks["database"] and checks.get("redis", True)
+    if ok:
+        return {"status": "ok", "checks": checks, "env": settings.env}
+    return JSONResponse(
+        status_code=503,
+        content={"status": "degraded", "checks": checks, "env": settings.env},
+    )

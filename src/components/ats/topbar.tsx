@@ -35,7 +35,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { apiFetch, type Activity } from "@/lib/api-client";
 import { formatDistanceToNow } from "date-fns";
 import { LayoutDashboard, Users, Briefcase, Building2, ShieldCheck, BarChart3, Network, FileSpreadsheet, KeyRound, History, CreditCard, Filter, Bug } from "lucide-react";
-import { UsersRound, UserCog, ArrowLeft } from "lucide-react";
+import { UsersRound, UserCog, ArrowLeft, HelpCircle, DollarSign, Check, Percent } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 
 // v48 — role-aware nav: the manager sees Dashboard → Jobs → Candidates → My Team
@@ -48,13 +48,13 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 // is [Dashboard · Submission · Candidates · Jobs] (view_funnel is granted →
 // the Submission tab shows; one switch in their dialog removes it), and the
 // employee's row adds Reports / Deal Sheets (their v135 workspace grants).
-// Settings and Billing are NOT in this pool at all — "employee me setting aur
-// billing nhi dikhega" — only the secondary admin can ever carry those two.
+// v172 — the Freelancers directory tab (the bench pool) joins the staff pool.
 const NAV_ITEMS_STAFF: { view: ViewType; label: string; icon: React.ElementType }[] = [
   { view: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { view: "submissions", label: "Submission", icon: Send },
   { view: "jobs", label: "Jobs", icon: Briefcase },
   { view: "candidates", label: "Candidates", icon: Users },
+  { view: "freelancers", label: "Freelancers", icon: UserPlus },
   { view: "my-team", label: "My Team", icon: UsersRound },
   { view: "admin-pipeline", label: "Pipeline", icon: Filter },
   { view: "admin-clients", label: "Clients", icon: Building2 },
@@ -76,7 +76,7 @@ const NAV_ITEMS_STAFF: { view: ViewType; label: string; icon: React.ElementType 
 // gate it like everyone else, so their default row is exactly
 // [Dashboard · Jobs · Pipeline · Clients · Team · Reports · Deal Sheets] —
 // Settings stays OFF until the main admin grants them.
-// v155 — Billing moved into Settings; v157 — BACK AS A TOP-LEVEL TAB
+// v157 — Billing moved into Settings; v157 — BACK AS A TOP-LEVEL TAB
 // ("billing ko upar tab me leke jao"): Billing sits on this row again,
 // between Reports and Settings — the admin always sees it, and the
 // secondary admin only when the view_billing grant is on ("billing
@@ -118,6 +118,18 @@ export const NAV_ITEMS_SUPER: { view: ViewType; label: string; icon: React.Eleme
   { view: "super-billing", label: "Billings & Invoices", icon: CreditCard },
 ];
 
+// Bench v2 — the freelancer rides the STANDARD three-tab row: Dashboard (the
+// earnings board), Jobs (the shared feed — weekly pay + client notes), and
+// Submissions (the manager-style stage view of their own rows). The Bench
+// console stays with the manager/admin; the backend still refuses a
+// freelancer on every other endpoint, so even a stale store view shows no
+// agency data.
+export const NAV_ITEMS_FREELANCER: { view: ViewType; label: string; icon: React.ElementType }[] = [
+  { view: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { view: "jobs", label: "Jobs", icon: Briefcase },
+  { view: "submissions", label: "Submissions", icon: Send },
+];
+
 // v70/v71 — "Submission" stays in the manager's top bar, but it now opens its
 // OWN page (view "submissions" — subtitle "Every recruiter's submissions, all
 // teams", no back link) — the dashboard's Submitted card still opens the team
@@ -142,6 +154,13 @@ const NOTIF_META: Record<string, { icon: React.ElementType; cls: string }> = {
   cand_assign: { icon: UserPlus, cls: "bg-emerald-100 text-emerald-700" },
   // v55 — the manager assigned the recruiter a task from a note card
   task_assign: { icon: ListTodo, cls: "bg-violet-100 text-violet-700" },
+  // Bench v2 — questions, weekly-gross negotiations, responses, stage moves
+  // and split agreements (the freelancer's bell + the poster's bell)
+  "bench.question": { icon: HelpCircle, cls: "bg-amber-100 text-amber-700" },
+  "bench.negotiation": { icon: DollarSign, cls: "bg-indigo-100 text-indigo-700" },
+  "bench.response": { icon: Check, cls: "bg-emerald-100 text-emerald-700" },
+  "bench.stage_moved": { icon: ArrowRight, cls: "bg-violet-100 text-violet-700" },
+  "bench.split_recorded": { icon: Percent, cls: "bg-emerald-100 text-emerald-700" },
 };
 
 // v45 — a bell item enriched by the mock backend
@@ -270,21 +289,42 @@ export function Topbar() {
   // while switched into an organization ("org mode")
   const isSuper = user.role === "superadmin";
   const inOrgMode = isSuper && !!superOrg;
-  const NAV_ITEMS = isSuper
+  // ARYM Bench — freelancers get the restricted portal row (Bench only); the
+  // backend refuses a freelancer on every other endpoint. Managers and admins
+  // get the Bench tab appended (invite, share jobs, accept/reject); recruiters
+  // and employees keep their exact existing row.
+  const isFreelancer = user.role === "freelancer";
+  let NAV_ITEMS = isFreelancer
+    ? NAV_ITEMS_FREELANCER
+    : isSuper
     ? (inOrgMode ? NAV_ITEMS_ADMIN : NAV_ITEMS_SUPER)
     : isAdmin || isSecondaryAdmin
     ? NAV_ITEMS_ADMIN
     : // v139 — employee / manager / recruiter: ONE staff universe, each
       // filtered by their own permission map
       NAV_ITEMS_STAFF;
+  if (!isFreelancer && (isAdmin || isSecondaryAdmin || user.role === "manager")) {
+    NAV_ITEMS = [...NAV_ITEMS, { view: "network", label: "Network", icon: Network }];
+  }
   // v135 — REAL permission effect ("manager ko permission nhi di toh kya upar
   // ki tab gyb hogi"): YES — the tab DISAPPEARS. The logged-in user's
   // effective permission map (role matrix + per-person overrides, delivered
   // at login) filters the nav: no permission → no tab. The MAIN ADMIN and
   // the super admin are never gated — their console is always complete. The
   // SECONDARY ADMIN stays gated (their console is the granted subset).
-  const gated = !isSuper && !isAdmin;
-  const VISIBLE_NAV = gated ? NAV_ITEMS.filter((item) => canSeeView(item.view, user.permissions)) : NAV_ITEMS;
+  const gated = !isSuper && !isAdmin && !isFreelancer;
+  let VISIBLE_NAV = gated ? NAV_ITEMS.filter((item) => canSeeView(item.view, user.permissions)) : NAV_ITEMS;
+  // the manager's Bench tab must survive the permission filter even if a
+  // stale matrix hides it — the backend still enforces every endpoint
+  if (!isFreelancer && user.role === "manager" && !VISIBLE_NAV.some((item) => item.view === "network")) {
+    VISIBLE_NAV = [...VISIBLE_NAV, { view: "network", label: "Network", icon: Network }];
+  }
+  // v172 — the Freelancers directory tab survives the permission filter the
+  // same way (the view-perms matrix predates it); the backend org-scopes
+  // every /freelancers endpoint, so a granted tab can never leak data.
+  if (!isFreelancer && !isAdmin && !inOrgMode && !VISIBLE_NAV.some((item) => item.view === "freelancers")) {
+    VISIBLE_NAV = [...VISIBLE_NAV, { view: "freelancers", label: "Freelancers", icon: UserPlus }];
+  }
   // v69/v71 — the manager's Funnel / Submitted / Onboarding / Placement pages
   // (all opened from the dashboard's cards) keep DASHBOARD highlighted, exactly
   // as before. The top-bar "Submission" item owns its own page (view

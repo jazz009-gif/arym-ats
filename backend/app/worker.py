@@ -10,10 +10,19 @@ from datetime import datetime, timedelta, timezone
 
 from celery import Celery
 
-from app.settings import settings
+from app.settings import ConfigurationError, settings
 
 MAX_ATTEMPTS = 5
 BACKOFF_BASE_S = 30
+
+# Fail closed: in production the memory:// broker would silently drop every
+# task on restart (no durability, no cross-process delivery). REDIS_URL is
+# mandatory there — the same rule the API already enforces for DATABASE_URL.
+if settings.is_production and not settings.redis_url:
+    raise ConfigurationError(
+        "REDIS_URL is required in production — the Celery memory:// broker is "
+        "single-process and not durable. Set REDIS_URL (see .env.production.example)."
+    )
 
 celery_app = Celery("arym", broker=settings.redis_url or "memory://")
 celery_app.conf.update(

@@ -2,20 +2,8 @@
 
 /**
  * v53/v54 — MANAGER DASHBOARD (team-level, SAME LAYOUT + BEHAVIOR AS THE RECRUITER'S)
- * The four stage cards open the SAME stage pages the recruiter gets (FunnelList /
- * SubmittedList / OnboardingList / PlacementList in teamMode).
- * v53: (1) no page-level recruiter dropdown — filtering by recruiter happens on
- * the stage pages via the Recruiter chips; (2) no per-category sub-stats on the
- * cards — the recruiters' names (with their count in that stage) are the card
- * body instead; (3) the text under every stage label shows the TOTAL NUMBER of
- * recruiters on the team. Inside every stage box: MAX 6 recruiter names,
- * biggest pipeline first — a bigger team's remaining recruiters are visible on
- * the stage page you open by clicking the box.
- * v54 — ASSIGNED CLIENTS shows ONLY the manager's own clients (a manager does
- * not own every client in the org) — seeded via job.assigned_manager_id — and
- * the GM badge shows DOLLARS PER HOUR (blended gross_profit / guaranteed_hours
- * across the client's running submissions), not a percentage. All money is USD.
- * Below: the SAME Task + AI recommendations panel as the recruiter.
+ * PREVIEW NOTE: the TaskAiPanel below is a preview stub (the real panel is not
+ * bundled in this build) — every other card here runs real against FastAPI.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -24,6 +12,9 @@ import { useAppStore } from "@/lib/app-store";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+// Bench v2 — the manager's own bench inbox (questions + weekly-gross
+// negotiations on the jobs THEY posted)
+import { BenchInboxCard } from "@/components/ats/bench-inbox";
 import {
   TaskAiPanel,
   type TaskGroup,
@@ -66,7 +57,6 @@ interface AssignedClient {
   subs: number;
   onboarding: number;
   placement: number;
-  /** v54 — blended GM in DOLLARS PER HOUR (not a %) across the client's running deals */
   gm_hr: number | null;
   weekly_gm: number;
 }
@@ -129,8 +119,6 @@ export function ManagerDashboard() {
 
   const reload = () => setReloadKey((k) => k + 1);
 
-  // v53 — no page-level recruiter dropdown anymore: the dashboard is ALWAYS the
-  // whole team; per-recruiter filtering lives on the stage pages (Recruiter chips)
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
@@ -141,7 +129,7 @@ export function ManagerDashboard() {
       setDash(d);
       setTasks(t);
     } catch (e) {
-      navigate("dashboard"); // never break the shell — errors toast via the panel
+      navigate("dashboard");
       console.error("Manager dashboard load failed", e);
     } finally {
       setLoading(false);
@@ -152,8 +140,6 @@ export function ManagerDashboard() {
     fetchData();
   }, [fetchData, reloadKey]);
 
-  // v53 — the text under each stage label shows the team's recruiter COUNT
-  // (in the spot where "Whole Team" used to be)
   const teamSize = dash?.totals?.team_size ?? dash?.recruiters.length ?? 0;
 
   const stageCount = (key: StageKey): number => {
@@ -163,8 +149,6 @@ export function ManagerDashboard() {
     return t[key] || 0;
   };
 
-  // v53 — recruiters in a stage box: MAX 6 names, biggest pipeline first; a
-  // bigger team's remaining recruiters are visible on the stage page the box opens.
   const topRecruiters = (key: StageKey): Array<{ id: string; name: string; count: number }> => {
     if (!dash) return [];
     return dash.recruiters
@@ -176,14 +160,14 @@ export function ManagerDashboard() {
 
   return (
     <div className="space-y-6">
-      {/* Header — v53: the "All Recruiters (Team)" dropdown is GONE; recruiter
-          filtering happens inside the stage pages (Recruiter chips there) */}
       <div>
         <h2 className="text-2xl font-bold tracking-tight text-slate-900">Welcome back!</h2>
         <p className="text-sm text-muted-foreground">Your team&apos;s funnel — every recruiter, every stage</p>
       </div>
 
-      {/* Four equal stage cards in ONE row — same look + click behavior as the recruiter's dashboard */}
+      {/* Bench v2 — freelancer questions & weekly-gross negotiations on MY jobs */}
+      <BenchInboxCard />
+
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {STAGE_CARDS.map((card) => {
           const Icon = card.icon;
@@ -208,11 +192,8 @@ export function ManagerDashboard() {
                 </div>
                 <div className="mt-2">
                   <p className="font-bold text-base text-slate-900">{card.label}</p>
-                  {/* v53 — total recruiters count where "Whole Team" used to sit */}
                   <p className="text-xs text-muted-foreground mt-0.5">{teamSize} Recruiters</p>
                 </div>
-                {/* v53 — the card body IS the recruiters: max 6, most candidates first.
-                    Click a name = that recruiter's list; click the box = whole team. */}
                 {recruitersInStage.length > 0 ? (
                   <div className="mt-3 flex flex-wrap gap-1.5 border-t border-emerald-200/70 pt-3">
                     {recruitersInStage.map((r) => (
@@ -241,7 +222,6 @@ export function ManagerDashboard() {
         })}
       </div>
 
-      {/* ASSIGNED CLIENTS — subs / onboarding / placement / GM% per client + jobs + assigned today */}
       <div>
         <div className="mb-3 flex items-center justify-between">
           <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
@@ -301,7 +281,6 @@ export function ManagerDashboard() {
         </div>
       </div>
 
-      {/* Task (60%) + AI recommendations (40%) — SAME panel as the recruiter */}
       {loading || !tasks ? (
         <Skeleton className="h-72 rounded-xl" />
       ) : (

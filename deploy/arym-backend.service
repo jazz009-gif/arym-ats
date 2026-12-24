@@ -1,0 +1,23 @@
+# ARYM ATS backend systemd unit (bare-metal path, Hostinger VPS)
+# cp deploy/arym-backend.service /etc/systemd/system/ && systemctl daemon-reload
+# Assumes: repo at /opt/arym, backend venv at /opt/arym/backend/.venv,
+# secrets file /opt/arym/secrets/arym.env (chmod 600, owner arym:arym).
+[Unit]
+Description=ARYM ATS backend (FastAPI/uvicorn)
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=arym
+Group=arym
+WorkingDirectory=/opt/arym/backend
+EnvironmentFile=/opt/arym/secrets/arym.env
+ExecStart=/opt/arym/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
