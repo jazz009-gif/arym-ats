@@ -22,6 +22,8 @@ const VIEW_ROUTES: Partial<Record<ViewType, string>> = {
   submissions: "/submissions",
   submitted: "/submissions",
   network: "/network",
+  // v172 — the freelancer directory gets its own routed page like the rest
+  freelancers: "/freelancers",
 };
 
 function FullPageSkeleton() {
@@ -89,7 +91,8 @@ function AuthedContent({ view }: { view: ViewType }) {
 }
 
 /** Authenticated recruiter page — renders the shared AppShell pinned to the
- *  given view (dashboard / jobs / candidates / submissions / network). */
+ *  given view (dashboard / jobs / candidates / submissions / network /
+ *  freelancers). */
 export function AuthedRoutePage({ view }: { view: ViewType }) {
   return (
     <AuthProvider>

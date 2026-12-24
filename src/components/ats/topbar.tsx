@@ -48,11 +48,13 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 // is [Dashboard · Submission · Candidates · Jobs] (view_funnel is granted →
 // the Submission tab shows; one switch in their dialog removes it), and the
 // employee's row adds Reports / Deal Sheets (their v135 workspace grants).
+// v172 — the Freelancers directory tab (the bench pool) joins the staff pool.
 const NAV_ITEMS_STAFF: { view: ViewType; label: string; icon: React.ElementType }[] = [
   { view: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { view: "submissions", label: "Submission", icon: Send },
   { view: "jobs", label: "Jobs", icon: Briefcase },
   { view: "candidates", label: "Candidates", icon: Users },
+  { view: "freelancers", label: "Freelancers", icon: UserPlus },
   { view: "my-team", label: "My Team", icon: UsersRound },
   { view: "admin-pipeline", label: "Pipeline", icon: Filter },
   { view: "admin-clients", label: "Clients", icon: Building2 },
@@ -316,6 +318,12 @@ export function Topbar() {
   // stale matrix hides it — the backend still enforces every endpoint
   if (!isFreelancer && user.role === "manager" && !VISIBLE_NAV.some((item) => item.view === "network")) {
     VISIBLE_NAV = [...VISIBLE_NAV, { view: "network", label: "Network", icon: Network }];
+  }
+  // v172 — the Freelancers directory tab survives the permission filter the
+  // same way (the view-perms matrix predates it); the backend org-scopes
+  // every /freelancers endpoint, so a granted tab can never leak data.
+  if (!isFreelancer && !isAdmin && !inOrgMode && !VISIBLE_NAV.some((item) => item.view === "freelancers")) {
+    VISIBLE_NAV = [...VISIBLE_NAV, { view: "freelancers", label: "Freelancers", icon: UserPlus }];
   }
   // v69/v71 — the manager's Funnel / Submitted / Onboarding / Placement pages
   // (all opened from the dashboard's cards) keep DASHBOARD highlighted, exactly
