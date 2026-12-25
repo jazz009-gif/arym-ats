@@ -111,7 +111,7 @@ class RefreshToken(IdMixin, Base):
     family_id: Mapped[str] = mapped_column(String(36))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    replaced_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    replaced_by: Mapped[str] = mapped_column(String(36), default="")
     revoked_reason: Mapped[str] = mapped_column(String(120), default="")
 
 
@@ -222,6 +222,10 @@ class Job(IdMixin, Base):
     # the freelancer-facing pay display ("$2,450/wk gross") — bench jobs show
     # ONLY this (never the internal hourly band) plus the client's notes
     weekly_pay: Mapped[str] = mapped_column(String(80), default="")
+    # bench market v2 (owner spec v2): the payout timeline is COMPULSORY when
+    # the manager shares a job ("payout kab milega") — freelancers see it next
+    # to the commission (e.g. "Weekly, every Monday")
+    network_payout: Mapped[str] = mapped_column(String(120), default="")
 
 
 class JobSkill(IdMixin, Base):
@@ -477,7 +481,7 @@ class Payment(IdMixin, Base):
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
     invoice_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     kind: Mapped[str] = mapped_column(String(20), default="charge")  # charge|refund
-    amount: Mapped[float] = mapped_column(Numeric(10, 2))
+    amount: Mapped[float] = mapped_column(Numeric(12, 2))
     currency: Mapped[str] = mapped_column(String(8), default="usd")
     status: Mapped[str] = mapped_column(String(40), default="succeeded")  # succeeded|failed
     provider: Mapped[str] = mapped_column(String(40), default="")

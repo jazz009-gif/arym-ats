@@ -4,7 +4,8 @@
 • CORS allowlist from settings (no wildcard in production)
 • security headers on every response
 • Sentry hook when SENTRY_DSN is configured (optional, off by default)
-• routers: auth / org / sensitive / files / ingestion / billing / platform / health
+• routers: auth / org / sensitive / files / ingestion / billing / platform /
+  compat-v1 / freelancers / bench-market
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.routers import auth, billing, compat_v1, freelancers, health, ingestion, org, platform, sensitive
+from app.routers import auth, bench_market, billing, compat_v1, freelancers, health, ingestion, org, platform, sensitive
 from app.settings import settings
 
 logging.basicConfig(level=logging.INFO, format='{"ts":"%(asctime)s","level":"%(levelname)s","msg":"%(message)s"}')
@@ -113,6 +114,8 @@ app.include_router(billing.router)
 app.include_router(platform.router)
 app.include_router(compat_v1.router)
 app.include_router(freelancers.router)
+# bench market v2 — owner spec v2 (new paths only, nothing overridden)
+app.include_router(bench_market.router)
 
 
 @app.get("/")
