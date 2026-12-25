@@ -14,7 +14,7 @@ from uuid import uuid4
 from argon2 import PasswordHasher
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -25,6 +25,7 @@ from app.models import (
     CandidateContactLog,
     Client,
     FileRecord,
+    FreelancerProfile,
     Job,
     Organization,
     Placement,
@@ -164,6 +165,24 @@ def dashboard_recruiter(db: Session = Depends(get_db), auth: AuthContext = Depen
 
 # -------------------- jobs --------------------
 
+def _claim_counts(db: Session, org: str) -> dict[str, int]:
+    """Distinct freelancers ENGAGED per job id (v179: the claim step is gone —
+    a slot is consumed by the freelancer's first market submission, so slots
+    left = network_slots − distinct submitters). Derived, never stored."""
+    rows = (
+        db.query(Submission.job_id, func.count(func.distinct(Submission.recruiter_id)))
+        .filter(
+            Submission.organization_id == org,
+            Submission.source == "freelancer",
+            Submission.recruiter_id.isnot(None),
+            Submission.status != "withdrawn",
+        )
+        .group_by(Submission.job_id)
+        .all()
+    )
+    return {job_id: n for job_id, n in rows}
+
+
 def _job_dict(db: Session, j: Job, submission_counts: dict[str, int]) -> dict:
     client = db.get(Client, j.client_id) if j.client_id else None
     location = ", ".join(p for p in (j.city, j.state) if p)
@@ -206,6 +225,16 @@ def _job_dict(db: Session, j: Job, submission_counts: dict[str, int]) -> dict:
         "submission_count": submission_counts.get(j.id, 0),
         "network_visible": bool(j.network_visible),
         "network_commission": j.network_commission or "",
+        # freelancer market (v178) — slots + published gross-weekly range
+        "network_slots": j.network_slots,
+        "slots_taken": _claim_counts(db, j.organization_id).get(j.id, 0),
+        "weekly_pay_min": j.weekly_pay_min or None,
+        "weekly_pay_max": j.weekly_pay_max or None,
+        # v179 — payout promise + point of contact (dialog prefill on update)
+        "market_payout": j.market_payout or None,
+        "market_poc_name": j.market_poc_name or None,
+        "market_poc_phone": j.market_poc_phone or None,
+        "market_poc_email": j.market_poc_email or None,
         "assigned_to": [],
         "assigned_names": [],
         "created_at": _iso(j.created_at),
@@ -487,7 +516,6 @@ def job_deal_sheet_calculate(job_id: str, body: DealCalcIn, db: Session = Depend
         body.on_call or 0, body.call_back or 0, body.additional_bonus or 0,
     )
 
-
 # -------------------- candidates --------------------
 
 def _recruiter_name(db: Session, recruiter_id: str | None) -> str | None:
@@ -498,7 +526,6 @@ def _recruiter_name(db: Session, recruiter_id: str | None) -> str | None:
 
 
 # doc kind → the boolean flag the recruiter app's profile-completeness gate reads
-
 _DOC_FLAG_KINDS = {
     "resume": "has_resume",
     "dl": "has_dl",
@@ -1163,7 +1190,6 @@ def candidate_matching_jobs(candidate_id: str, db: Session = Depends(get_db), au
         "note": "No matching jobs. Upload resume for better matching." if not matches else f"Found {len(matches)} matching job(s).",
     }
 
-
 # -------------------- submissions --------------------
 
 # ---- submission workflow state ----
@@ -1468,7 +1494,14 @@ def _submission_row(db: Session, s: Submission) -> dict:
         "email": (cand.email or None) if cand else None,
         "phone": (cand.phone or None) if cand else None,
         "state": (cand.state or None) if cand else None,
-        "source": pdata.get("source"),
+        # the SUBMISSION's own source is the bench marker (agency|freelancer);
+        # the candidate's profile_data source is only a fallback for rows
+        # written before the submissions.source column existed — overwriting
+        # it unconditionally hid the seeded bench rows from the manager console
+        "source": (s.source or "") or pdata.get("source"),
+        # v178 — the submitting freelancer's user id (the market profile card
+        # in the manager console fetches their live stats with it)
+        "recruiter_id": s.recruiter_id,
         "availability": pdata.get("availability"),
         "assigned_recruiter_id": cand.recruiter_id if cand else None,
         "assigned_recruiter_name": _recruiter_name(db, cand.recruiter_id) if cand and cand.recruiter_id else None,
@@ -2356,6 +2389,18 @@ def manager_network_freelancers_invite(body: FreelancerInviteIn, db: Session = D
 class NetworkToggleIn(BaseModel):
     network_visible: bool | None = None
     commission: str | None = None
+    # freelancer market (v178): the manager publishes the gross weekly RANGE
+    # and the number of slots the market share opens
+    slots: int | None = None
+    weekly_pay_min: str | None = None
+    weekly_pay_max: str | None = None
+    # freelancer market (v179): the payout promise ("payout kab milega") and
+    # the point of contact the freelancer sees in the expanded row — all
+    # MANDATORY when the job goes to the market (owner's rule)
+    payout: str | None = None
+    poc_name: str | None = None
+    poc_phone: str | None = None
+    poc_email: str | None = None
 
 
 @router.post("/jobs/{job_id}/network")
@@ -2366,6 +2411,25 @@ def job_network_toggle(job_id: str, body: NetworkToggleIn, db: Session = Depends
     _require_management(auth)
     org = org_scope(auth)
     j = _get_org_job(db, org, job_id)
+    # v179 — owner's rule: the market share is incomplete without the money
+    # terms and a human to call. Commission + payout + a full point of contact
+    # are MANDATORY when the job goes (or stays) live on the market. Update
+    # calls may touch one field — the check reads body first, stored second.
+    if body.network_visible:
+        missing: list[str] = []
+        commission = (body.commission if body.commission is not None else j.network_commission) or ""
+        payout = (body.payout if body.payout is not None else j.market_payout) or ""
+        poc_name = (body.poc_name if body.poc_name is not None else j.market_poc_name) or ""
+        poc_phone = (body.poc_phone if body.poc_phone is not None else j.market_poc_phone) or ""
+        poc_email = (body.poc_email if body.poc_email is not None else j.market_poc_email) or ""
+        if not commission.strip():
+            missing.append("commission")
+        if not payout.strip():
+            missing.append("payout")
+        if not (poc_name.strip() and poc_phone.strip() and poc_email.strip()):
+            missing.append("point of contact (name, phone, email)")
+        if missing:
+            raise HTTPException(400, "Mandatory on the market share: " + ", ".join(missing))
     if body.network_visible is not None:
         j.network_visible = body.network_visible
         db.add(Activity(
@@ -2374,6 +2438,29 @@ def job_network_toggle(job_id: str, body: NetworkToggleIn, db: Session = Depends
         ))
     if body.commission is not None:
         j.network_commission = body.commission
+    if body.slots is not None:
+        if not (1 <= body.slots <= 50):
+            raise HTTPException(400, "slots must be between 1 and 50")
+        j.network_slots = body.slots
+    if body.weekly_pay_min is not None:
+        j.weekly_pay_min = body.weekly_pay_min.strip()
+    if body.weekly_pay_max is not None:
+        j.weekly_pay_max = body.weekly_pay_max.strip()
+    # v179 — payout promise + point of contact (the freelancer's expanded row
+    # shows these INSTEAD of any deal sheet)
+    if body.payout is not None:
+        j.market_payout = body.payout.strip()
+    if body.poc_name is not None:
+        j.market_poc_name = body.poc_name.strip()
+    if body.poc_phone is not None:
+        j.market_poc_phone = body.poc_phone.strip()
+    if body.poc_email is not None:
+        j.market_poc_email = body.poc_email.strip()
+    # a range with no single weekly pay fills the display value too, so the
+    # freelancer feed always has something to show
+    if (j.weekly_pay_min or j.weekly_pay_max) and not j.weekly_pay:
+        lo, hi = j.weekly_pay_min, j.weekly_pay_max
+        j.weekly_pay = f"{lo}–{hi}" if lo and hi else (lo or hi)
     db.commit()
     db.refresh(j)
     counts: dict[str, int] = {}
@@ -2384,10 +2471,11 @@ def job_network_toggle(job_id: str, body: NetworkToggleIn, db: Session = Depends
 
 @router.get("/network/jobs")
 def network_jobs(db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
-    """Freelancer view of the bench (flow step 3): ONLY open + network-shared
-    jobs of their own org. Owner's v2 rule: the freelancer sees the WEEKLY PAY
-    and the CLIENT'S NOTES (never the internal hourly band) — the job feed is
-    still limited to shared + open rows."""
+    """Freelancer view of the market (v179 — owner spec): ONLY open +
+    market-shared jobs of their own org, but now the SAME columns the
+    recruiter's Jobs tab shows — minus the Client and the Bill Rate, which
+    stay internal. The expanded row carries the Agency Information + Point
+    of Contact INSTEAD of any deal sheet, plus the client's notes."""
     _require_freelancer(auth)
     org = org_scope(auth)
     rows = (
@@ -2396,19 +2484,70 @@ def network_jobs(db: Session = Depends(get_db), auth: AuthContext = Depends(requ
         .order_by(Job.created_at.desc())
         .all()
     )
+    counts = _claim_counts(db, org)
+    # total submissions + this freelancer's own submissions, per job
+    total_subs: dict[str, int] = {}
+    my_subs: dict[str, int] = {}
+    for s in (
+        db.query(Submission)
+        .filter(
+            Submission.organization_id == org,
+            Submission.source == "freelancer",
+            Submission.recruiter_id == auth.user_id,
+            Submission.status != "withdrawn",
+        )
+        .all()
+    ):
+        my_subs[s.job_id] = my_subs.get(s.job_id, 0) + 1
+    for s in db.query(Submission).filter(Submission.organization_id == org).all():
+        total_subs[s.job_id] = total_subs.get(s.job_id, 0) + 1
+    org_row = db.get(Organization, org)
     items = []
     for j in rows:
         client = db.get(Client, j.client_id) if j.client_id else None
+        taken = counts.get(j.id, 0)
+        try:
+            internal_id: int | None = int(j.source_job_id) if j.source_job_id else None
+        except ValueError:
+            internal_id = None
         items.append({
             "id": j.id,
             "title": j.title,
             "description": j.description or None,
             "profession": j.discipline or None,
+            # v179 — recruiter-parity columns (client + bill rate stay hidden)
+            "internal_job_id": internal_id,
+            "status": j.status,
+            "openings": 1,
+            "submission_count": total_subs.get(j.id, 0),
+            "facility": client.name if client else None,
             "location": ", ".join(p for p in (j.city, j.state) if p) or None,
+            "city": j.city or None,
+            "state": j.state or None,
+            "employment_type": "Travel",
+            "shift": None,
+            "start_date": None,
+            "end_date": None,
+            "duration": None,
+            "guaranteed_hours": None,
             "weekly_pay": j.weekly_pay or None,
-            "client_name": client.name if client else None,
+            # the published gross weekly RANGE + slot state
+            "weekly_pay_min": j.weekly_pay_min or None,
+            "weekly_pay_max": j.weekly_pay_max or None,
+            "slots_total": j.network_slots,
+            "slots_taken": taken,
+            "slots_left": max(0, j.network_slots - taken),
+            # v179 — the claim step is gone: the freelancer sees their own
+            # submission count instead of a booked-slot flag
+            "my_submissions": my_subs.get(j.id, 0),
             "client_notes": (client.notes or None) if client else None,
             "commission": j.network_commission or None,
+            # v179 — the expanded row: Agency Information + Point of Contact
+            "market_payout": j.market_payout or None,
+            "poc_name": j.market_poc_name or None,
+            "poc_phone": j.market_poc_phone or None,
+            "poc_email": j.market_poc_email or None,
+            "agency_name": (org_row.name if org_row else None),
             "posted_at": _iso(j.posted_date),
         })
     return {"items": items, "total": len(items)}
@@ -2445,6 +2584,34 @@ def network_job_submit(job_id: str, body: NetworkSubmitIn, db: Session = Depends
     ).first()
     if job is None:
         raise HTTPException(404, "Shared job not found")
+    # v179 — the claim step is gone: slots cap DISTINCT freelancers engaged on
+    # the job. A first submission consumes a slot; the same freelancer can
+    # keep adding candidates without needing another one. Full house → 409.
+    engaged = (
+        db.query(func.count(func.distinct(Submission.recruiter_id)))
+        .filter(
+            Submission.organization_id == org,
+            Submission.job_id == job.id,
+            Submission.source == "freelancer",
+            Submission.recruiter_id.isnot(None),
+            Submission.status != "withdrawn",
+        )
+        .scalar() or 0
+    )
+    mine_already = (
+        db.query(Submission.id)
+        .filter(
+            Submission.organization_id == org,
+            Submission.job_id == job.id,
+            Submission.source == "freelancer",
+            Submission.recruiter_id == auth.user_id,
+            Submission.status != "withdrawn",
+        )
+        .first()
+        is not None
+    )
+    if not mine_already and job.network_slots and engaged >= job.network_slots:
+        raise HTTPException(409, f"Slots full — all {job.network_slots} slots are taken on this job")
     email = (body.email or "").strip().lower()
     if email:
         dup_ids = [
@@ -2729,6 +2896,7 @@ def network_inbox(db: Session = Depends(get_db), auth: AuthContext = Depends(req
             "job_id": m.get("job_id"),
             "job_title": m.get("job_title"),
             "freelancer_name": m.get("freelancer_name"),
+            "freelancer_id": m.get("freelancer_id"),
             "question": m.get("question"),
             "current_weekly": m.get("current_weekly"),
             "proposed_weekly_gross": m.get("proposed_weekly_gross"),
@@ -2826,4 +2994,198 @@ def network_my_stats(db: Session = Depends(get_db), auth: AuthContext = Depends(
         buckets[b]["count"] += 1
         buckets[b]["weekly_earning"] = round(buckets[b]["weekly_earning"] + earn, 2)
     total = round(sum(v["weekly_earning"] for v in buckets.values()), 2)
-    return {**buckets, "total_weekly_earning": total}
+    # v178 — the freelancer's own verification card (agency name + badge)
+    prof = (
+        db.query(FreelancerProfile)
+        .filter(FreelancerProfile.organization_id == org, FreelancerProfile.user_id == auth.user_id)
+        .first()
+    )
+    return {
+        **buckets,
+        "total_weekly_earning": total,
+        "profile": (
+            {"agency_name": prof.agency_name or None, "verified": bool(prof.verified), "paid_at": _iso(prof.paid_at)}
+            if prof else None
+        ),
+    }
+
+
+# =====================================================================================
+# freelancer market (v178 — owner spec): manager shares a job with SLOTS +
+# a gross weekly RANGE; freelancers CLAIM a slot; the agency sees every
+# claimer's live profile (active candidates / packets / response rate) and
+# marks PAID freelancers verified (agency name + badge).
+# =====================================================================================
+
+
+def _freelancer_stats(db: Session, org: str, user_id: str) -> dict:
+    """The manager-wala profile card for a freelancer USER: what their profile
+    is, kitne active candidates, kitne packets (submissions with a resume
+    attached), aur response rate (kitne submissions pe agency ne jawab diya).
+    Pure derived state — nothing stored, so it can never go stale."""
+    u = db.query(User).filter(User.id == user_id, User.organization_id == org).first()
+    if u is None:
+        raise HTTPException(404, "Freelancer not found")
+    rows = (
+        db.query(Submission)
+        .filter(
+            Submission.organization_id == org,
+            Submission.recruiter_id == user_id,
+            Submission.source == "freelancer",
+        )
+        .all()
+    )
+    active = packets = decided = 0
+    for s in rows:
+        stage = _stage_for(s.status)
+        withdrawn = s.status == "withdrawn"
+        if not withdrawn and stage != "REJECTED":
+            active += 1
+        if not withdrawn and stage != "NEW":
+            decided += 1  # agency moved the row past the inbox — that's a response
+        cand = db.get(Candidate, s.candidate_id)
+        if cand and (cand.profile_data or {}).get("resume_file_name"):
+            packets += 1
+    prof = (
+        db.query(FreelancerProfile)
+        .filter(FreelancerProfile.organization_id == org, FreelancerProfile.user_id == user_id)
+        .first()
+    )
+    claimed = (
+        db.query(func.count(func.distinct(Submission.job_id)))
+        .filter(
+            Submission.organization_id == org,
+            Submission.recruiter_id == user_id,
+            Submission.source == "freelancer",
+            Submission.status != "withdrawn",
+        )
+        .scalar() or 0
+    )  # v179 — jobs ENGAGED (the claim step is gone; the field name stays for UI compat)
+    return {
+        "freelancer_user_id": user_id,
+        "name": f"{u.first_name} {u.last_name}".strip(),
+        "email": u.email,
+        "agency_name": (prof.agency_name or None) if prof else None,
+        "verified": bool(prof.verified) if prof else False,
+        "paid_at": _iso(prof.paid_at) if prof else None,
+        "submissions": len(rows),
+        "active_candidates": active,
+        "packets": packets,
+        "response_rate": (round(100.0 * decided / len(rows)) if rows else None),
+        "claimed_jobs": claimed,
+    }
+
+
+@router.get("/network/claims")
+def network_claims(db: Session = Depends(get_db), auth: AuthContext = Depends(require_auth)) -> dict:
+    """The manager's market board (v179) — freelancers ENGAGED on market-shared
+    jobs. The claim step is gone: a freelancer appears here with their first
+    submission, with the count of candidates they've put in. Same row shape as
+    the old claims board so the console keeps rendering."""
+    _require_management(auth)
+    org = org_scope(auth)
+    shared = {
+        j.id: j
+        for j in db.query(Job)
+        .filter(Job.organization_id == org, Job.network_visible.is_(True))
+        .all()
+    }
+    rows = (
+        db.query(Submission)
+        .filter(
+            Submission.organization_id == org,
+            Submission.source == "freelancer",
+            Submission.recruiter_id.isnot(None),
+            Submission.status != "withdrawn",
+            Submission.job_id.in_(list(shared.keys())),
+        )
+        .order_by(Submission.created_at.asc())
+        .all()
+    )
+    seen: set[tuple[str, str]] = set()
+    items = []
+    for s in rows:
+        key = (s.job_id, s.recruiter_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        u = db.get(User, s.recruiter_id)
+        j = shared.get(s.job_id)
+        count = (
+            db.query(func.count(Submission.id))
+            .filter(
+                Submission.organization_id == org,
+                Submission.job_id == s.job_id,
+                Submission.source == "freelancer",
+                Submission.recruiter_id == s.recruiter_id,
+                Submission.status != "withdrawn",
+            )
+            .scalar() or 0
+        )
+        items.append({
+            "id": f"{s.job_id}:{s.recruiter_id}",
+            "job_id": s.job_id,
+            "job_title": j.title if j else None,
+            "freelancer_user_id": s.recruiter_id,
+            "freelancer_name": f"{u.first_name} {u.last_name}".strip() if u else None,
+            "submissions": count,
+            "claimed_at": _iso(s.created_at),
+        })
+    return {"items": items, "total": len(items)}
+
+
+@router.get("/market/freelancers/{freelancer_user_id}/stats")
+def market_freelancer_stats(freelancer_user_id: str, db: Session = Depends(get_db),
+                            auth: AuthContext = Depends(require_auth)) -> dict:
+    """Manager/admin view — the profile card shown when a freelancer submits
+    or claims: profile, active candidates, packets, response rate."""
+    _require_management(auth)
+    org = org_scope(auth)
+    return _freelancer_stats(db, org, freelancer_user_id)
+
+
+class FreelancerProfileIn(BaseModel):
+    agency_name: str | None = None
+    verified: bool | None = None
+    payment_note: str | None = None
+
+
+@router.post("/market/freelancers/{freelancer_user_id}/profile")
+def market_freelancer_profile(freelancer_user_id: str, body: FreelancerProfileIn, db: Session = Depends(get_db),
+                              auth: AuthContext = Depends(require_auth)) -> dict:
+    """Manager/admin records the freelancer's payment: verified=True sets the
+    paid stamp (and the agency name shows everywhere their work appears)."""
+    _require_management(auth)
+    org = org_scope(auth)
+    u = db.query(User).filter(User.id == freelancer_user_id, User.organization_id == org).first()
+    if u is None:
+        raise HTTPException(404, "Freelancer not found")
+    prof = (
+        db.query(FreelancerProfile)
+        .filter(FreelancerProfile.organization_id == org, FreelancerProfile.user_id == freelancer_user_id)
+        .first()
+    )
+    if prof is None:
+        prof = FreelancerProfile(organization_id=org, user_id=freelancer_user_id)
+        db.add(prof)
+    if body.agency_name is not None:
+        prof.agency_name = body.agency_name.strip()
+    if body.payment_note is not None:
+        prof.payment_note = body.payment_note.strip()
+    if body.verified is not None:
+        prof.verified = body.verified
+        prof.paid_at = _now() if body.verified else None
+        db.add(Activity(
+            organization_id=org, actor_id=auth.user_id, kind="market.verified" if body.verified else "market.unverified",
+            summary=(f"{u.first_name} {u.last_name}".strip() + " marked PAID — verified badge on."
+                     if body.verified else f"Verification removed for {(u.first_name + ' ' + u.last_name).strip()}."),
+            meta={
+                "title": "You're verified on the ARYM Market" if body.verified else "Verification removed",
+                "description": (f"{prof.agency_name or 'The agency'} marked your payment received — the verified "
+                                "badge now shows with your submissions." if body.verified else
+                                "Your verified badge was removed by the agency."),
+                "notify_user_id": freelancer_user_id,
+            },
+        ))
+    db.commit()
+    return _freelancer_stats(db, org, freelancer_user_id)
