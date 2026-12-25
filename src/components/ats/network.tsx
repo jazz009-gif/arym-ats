@@ -18,6 +18,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
+// v178 — the claimer's live profile card (bench-inbox shares it)
+import { FreelancerProfileCard } from "@/components/ats/bench-inbox";
 import { apiFetch, ApiError, type AuthUser } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,6 +38,7 @@ import {
   Briefcase,
   Building2,
   Check,
+  ChevronDown,
   Copy,
   Inbox,
   Loader2,
@@ -98,6 +101,8 @@ interface NetworkManagerRow {
   stage: string;
   status: string;
   source: string | null;
+  // v178 — the submitting freelancer's user id → the live profile card
+  recruiter_id: string | null;
   split_pct: number | null;
   created_at: string | null;
   activity_notes: { id: string; note: string; user_name: string; created_at: string }[];
@@ -273,6 +278,8 @@ function ManagerSubmissions({ onChanged }: { onChanged: () => void }) {
   const [splitInput, setSplitInput] = useState("");
   const [noteInput, setNoteInput] = useState("");
   const [busy, setBusy] = useState(false);
+  // v178 — which row's freelancer profile is expanded
+  const [profileForRow, setProfileForRow] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -383,6 +390,20 @@ function ManagerSubmissions({ onChanged }: { onChanged: () => void }) {
                     {n.created_at ? new Date(n.created_at).toLocaleDateString() : ""})
                   </p>
                 ))}
+              </div>
+            )}
+            {/* v178 — the freelancer's live profile: active candidates /
+                packets / response rate + the paid→verified action */}
+            {r.recruiter_id && (
+              <div className="mt-2">
+                <button
+                  onClick={() => setProfileForRow(profileForRow === r.id ? null : r.id)}
+                  className="flex items-center gap-1 px-1 py-0.5 text-xs font-semibold text-slate-500 hover:text-slate-700"
+                >
+                  <ChevronDown className={cn("h-3 w-3 transition-transform", profileForRow === r.id && "rotate-180")} />
+                  Freelancer profile
+                </button>
+                {profileForRow === r.id && <FreelancerProfileCard userId={r.recruiter_id} />}
               </div>
             )}
           </div>
