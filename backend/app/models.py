@@ -222,10 +222,6 @@ class Job(IdMixin, Base):
     # the freelancer-facing pay display ("$2,450/wk gross") — bench jobs show
     # ONLY this (never the internal hourly band) plus the client's notes
     weekly_pay: Mapped[str] = mapped_column(String(80), default="")
-    # bench market v2 (owner spec v2): the payout timeline is COMPULSORY when
-    # the manager shares a job ("payout kab milega") — freelancers see it next
-    # to the commission (e.g. "Weekly, every Monday")
-    network_payout: Mapped[str] = mapped_column(String(120), default="")
 
 
 class JobSkill(IdMixin, Base):
