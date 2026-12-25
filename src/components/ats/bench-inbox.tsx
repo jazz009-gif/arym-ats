@@ -31,12 +31,101 @@ interface InboxItem {
   job_id: string | null;
   job_title: string | null;
   freelancer_name: string | null;
+  freelancer_id: string | null;
   question: string | null;
   current_weekly: string | null;
   proposed_weekly_gross: string | null;
   note: string | null;
   response: string | null;
   created_at: string | null;
+}
+
+// v178 — the claimer's live profile (owner's ask: "jab koi freelancer
+// candidate submit kre toh dikhe ki profile kya h, kitne active candidate h,
+// packets kitna h, response rate kitna h")
+interface FreelancerStats {
+  name: string;
+  agency_name: string | null;
+  verified: boolean;
+  submissions: number;
+  active_candidates: number;
+  packets: number;
+  response_rate: number | null;
+  claimed_jobs: number;
+}
+
+/** v178 — the claimer's live profile card: profile + verified badge, active
+ *  candidates, packets, response rate, and the paid→verified action. Shared
+ *  with the network console (ManagerSubmissions rows carry recruiter_id). */
+export function FreelancerProfileCard({ userId }: { userId: string }) {  const [stats, setStats] = useState<FreelancerStats | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      setStats(await apiFetch<FreelancerStats>(`/api/v1/market/freelancers/${userId}/stats`));
+      setError(null);
+    } catch (e) {
+      setError(errText(e));
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const markPaid = async () => {
+    setBusy(true);
+    try {
+      setStats(await apiFetch<FreelancerStats>(`/api/v1/market/freelancers/${userId}/profile`, {
+        method: "POST",
+        body: JSON.stringify({ verified: true }),
+      }));
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (error) {
+    return <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">{error}</div>;
+  }
+  if (!stats) {
+    return <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading profile…</div>;
+  }
+  return (
+    <div className="mt-2 rounded-lg border border-slate-200 bg-white p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+          <BadgeCheck className={cn("h-4 w-4", stats.verified ? "text-emerald-600" : "text-slate-300")} />
+          {stats.agency_name || stats.name}
+          {stats.verified && (
+            <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">Verified — paid</span>
+          )}
+        </p>
+        {!stats.verified && (
+          <Button size="sm" variant="outline" disabled={busy} onClick={markPaid} className="h-7 text-xs">
+            {busy ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <BadgeCheck className="mr-1 h-3 w-3" />}
+            Mark paid &amp; verified
+          </Button>
+        )}
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {[
+          ["Active candidates", stats.active_candidates],
+          ["Packets", stats.packets],
+          ["Submissions", stats.submissions],
+          ["Response rate", stats.response_rate == null ? "—" : `${stats.response_rate}%`],
+        ].map(([label, value]) => (
+          <div key={String(label)} className="rounded-md bg-slate-50 px-2.5 py-1.5">
+            <p className="text-sm font-bold text-slate-900">{value}</p>
+            <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 function errText(e: unknown): string {
@@ -54,6 +143,8 @@ export function BenchInboxCard() {
   const [replyTo, setReplyTo] = useState<InboxItem | null>(null);
   const [responseText, setResponseText] = useState("");
   const [busy, setBusy] = useState(false);
+  // v178 — which item's freelancer profile is expanded
+  const [profileFor, setProfileFor] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -185,6 +276,20 @@ export function BenchInboxCard() {
                         Send answer
                       </Button>
                     </div>
+                  </div>
+                )}
+                {/* v178 — the freelancer's live profile: active candidates,
+                    packets, response rate + the paid→verified action */}
+                {item.freelancer_id && (
+                  <div className="mt-2 border-t border-slate-200 pt-2">
+                    <button
+                      onClick={() => setProfileFor(profileFor === item.id ? null : item.id)}
+                      className="flex items-center gap-1 px-1 py-0.5 text-xs font-semibold text-slate-500 hover:text-slate-700"
+                    >
+                      <ChevronDown className={cn("h-3 w-3 transition-transform", profileFor === item.id && "rotate-180")} />
+                      Freelancer profile
+                    </button>
+                    {profileFor === item.id && <FreelancerProfileCard userId={item.freelancer_id} />}
                   </div>
                 )}
               </div>

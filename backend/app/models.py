@@ -222,6 +222,21 @@ class Job(IdMixin, Base):
     # the freelancer-facing pay display ("$2,450/wk gross") — bench jobs show
     # ONLY this (never the internal hourly band) plus the client's notes
     weekly_pay: Mapped[str] = mapped_column(String(80), default="")
+    # freelancer market (v178): the gross weekly RANGE the manager publishes
+    # when sharing to the market, and the number of freelancer slots the job
+    # opens with. Slots left = network_slots − distinct engaged freelancers
+    # (computed, never stored, so the count cannot drift). v179: the claim
+    # step is gone — a slot is consumed by the freelancer's first submission.
+    weekly_pay_min: Mapped[str] = mapped_column(String(80), default="", server_default=text("''"))
+    weekly_pay_max: Mapped[str] = mapped_column(String(80), default="", server_default=text("''"))
+    network_slots: Mapped[int] = mapped_column(Integer, default=3, server_default=text("3"))
+    # freelancer market (v179): the payout promise ("payout kab milega" —
+    # mandatory on share) and the point of contact the freelancer sees in the
+    # expanded row IN PLACE of any deal sheet (name/phone/email — mandatory).
+    market_payout: Mapped[str] = mapped_column(String(120), default="", server_default=text("''"))
+    market_poc_name: Mapped[str] = mapped_column(String(120), default="", server_default=text("''"))
+    market_poc_phone: Mapped[str] = mapped_column(String(40), default="", server_default=text("''"))
+    market_poc_email: Mapped[str] = mapped_column(String(255), default="", server_default=text("''"))
 
 
 class JobSkill(IdMixin, Base):
@@ -414,7 +429,7 @@ class IngestionEvent(IdMixin, Base):
 class IngestionImportRun(IdMixin, Base):
     __tablename__ = "ingestion_import_runs"
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    event_id: Mapped[str] = mapped_column(String(36), nullable=True)
+    event_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     trigger: Mapped[str] = mapped_column(String(40), default="webhook")  # webhook|email|file_feed|excel|manual
     jobs_created: Mapped[int] = mapped_column(Integer, default=0)
     jobs_updated: Mapped[int] = mapped_column(Integer, default=0)
@@ -506,7 +521,7 @@ class SupportTicket(IdMixin, Base):
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
     created_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     subject: Mapped[str] = mapped_column(String(250))
-    body: Mapped[str] = mapped_column(Text, default="")
+    body: Mapped[str] = mapped_column(String(250))
     status: Mapped[str] = mapped_column(String(40), default="open")  # open|pending|resolved|closed
     priority: Mapped[str] = mapped_column(String(20), default="normal")  # low|normal|high|urgent
     assigned_to: Mapped[str | None] = mapped_column(String(36), nullable=True)  # platform_staff.id
@@ -640,18 +655,6 @@ class SensitiveRequest(IdMixin, Base):
     status: Mapped[str] = mapped_column(String(20), default="pending")  # pending|completed|expired|revoked
 
 
-class SensitiveAccessLog(IdMixin, Base):
-    __tablename__ = "sensitive_access_logs"
-    __table_args__ = (Index("ix_sal_candidate", "candidate_id"),)
-    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
-    candidate_id: Mapped[str] = mapped_column(String(36))
-    actor: Mapped[str] = mapped_column(String(200))
-    action: Mapped[str] = mapped_column(String(80))  # link_created|submitted|viewed_masked|decrypted_admin
-    field: Mapped[str] = mapped_column(String(20), default="")  # ssn|dob
-    request_id: Mapped[str] = mapped_column(String(64), default="")
-    meta: Mapped[dict] = mapped_column(JSON, default=dict)
-
-
 class Freelancer(IdMixin, Base):
     """freelancer-unit — the external-recruiter bench pool (a4f9b2c3d7e1).
 
@@ -676,3 +679,32 @@ class Freelancer(IdMixin, Base):
     status: Mapped[str] = mapped_column(String(40), default="active")
     notes: Mapped[str] = mapped_column(Text, default="")
     created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
+class FreelancerProfile(IdMixin, Base):
+    """freelancer-market (v178) — the agency's record on a freelancer USER:
+    payment status (the verified badge) and the agency name shown alongside
+    their submissions. Owner's rule: pay karta hai → agency naam + verified."""
+    __tablename__ = "freelancer_profiles"
+    __table_args__ = (
+        Index("ix_freelancer_profiles_org_user", "organization_id", "user_id"),
+        UniqueConstraint("organization_id", "user_id", name="uq_freelancer_profile"),
+    )
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    agency_name: Mapped[str] = mapped_column(String(200), default="")
+    verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    payment_note: Mapped[str] = mapped_column(String(200), default="")
+
+
+class SensitiveAccessLog(IdMixin, Base):
+    __tablename__ = "sensitive_access_logs"
+    __table_args__ = (Index("ix_sal_candidate", "candidate_id"),)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    candidate_id: Mapped[str] = mapped_column(String(36))
+    actor: Mapped[str] = mapped_column(String(200))
+    action: Mapped[str] = mapped_column(String(80))  # link_created|submitted|viewed_masked|decrypted_admin
+    field: Mapped[str] = mapped_column(String(20), default="")  # ssn|dob
+    request_id: Mapped[str] = mapped_column(String(64), default="")
+    meta: Mapped[dict] = mapped_column(JSON, default=dict)
