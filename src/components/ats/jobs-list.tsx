@@ -20,12 +20,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import {
   ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight,
-  Columns3, Copy, Facebook, Flame, Loader2, Lock, Mail, Pencil, Pin, Plus, Search, SlidersHorizontal, Sparkles,
+  Columns3, Copy, Facebook, Flame, Loader2, Lock, Mail, Network, Pencil, Pin, Plus, Search, SlidersHorizontal, Sparkles,
   Snowflake, UserPlus, X,
 } from "lucide-react";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
+import { MarketShareDialog, type MarketShareJob } from "@/components/ats/market-share-dialog";
 import { Label } from "@/components/ui/label";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { format } from "date-fns";
@@ -697,6 +698,9 @@ export function JobsList() {
   // v49/v98 — Add Job opens the SHARED chooser dialog (Upload Excel with
   // column mapping OR Add New Job) — src/components/ats/add-job-dialog.tsx
   const [addOpen, setAddOpen] = useState(false);
+  // v178+v179 — the manager's "Share to Freelancer Market" dialog (slots +
+  // range + mandatory deal terms; prefill comes from GET /jobs/{id}/market)
+  const [marketJob, setMarketJob] = useState<MarketShareJob | null>(null);
 
   // column management
   const [columns, setColumns] = useState<ColumnConfig[]>(DEFAULT_COLUMNS);
@@ -1160,6 +1164,19 @@ export function JobsList() {
                       {user?.role === "manager" && (
                         <Button size="sm" variant="outline" onClick={() => { setAssignJob(job); setAssignIds(job.assigned_to || []); }}>
                           <UserPlus className="mr-1.5 h-4 w-4" /> {(job.assigned_names || []).length > 0 ? `Assigned: ${job.assigned_names!.join(", ")}` : "Assign to recruiters"}
+                        </Button>
+                      )}
+                      {/* v178+v179 — owner spec: ONLY the manager sees the market share
+                          on a job; the dialog carries the live slot state */}
+                      {user?.role === "manager" && (
+                        <Button
+                          size="sm"
+                          variant={(job as MarketShareJob).network_visible ? "ghost" : "outline"}
+                          className={(job as MarketShareJob).network_visible ? "border border-emerald-300 bg-emerald-50 text-emerald-700" : undefined}
+                          onClick={() => setMarketJob(job)}
+                        >
+                          <Network className="mr-1.5 h-4 w-4" />
+                          {(job as MarketShareJob).network_visible ? "Market shared — manage" : "Share to Freelancer Market"}
                         </Button>
                       )}
                       {/* v97 — recruiter self-assign: pick up any ACTIVE job */}
@@ -1696,6 +1713,19 @@ export function JobsList() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* v178+v179 — the manager's market share dialog (slots + gross weekly
+          range + commission / payout / point of contact) */}
+      {marketJob && (
+        <MarketShareDialog
+          job={marketJob}
+          onClose={() => setMarketJob(null)}
+          onDone={() => {
+            setMarketJob(null);
+            fetchJobs(); // the header button flips to "Market shared — manage"
+          }}
+        />
+      )}
     </div>
   );
 }
