@@ -1,6 +1,14 @@
 /**
  * Frontend API client — talks to Next.js API routes.
  * Automatically attaches JWT access token from localStorage.
+ *
+ * v180 (fix) — the mock router now ALSO serves the ARYM Freelancer Market +
+ * Bench surface (every /network/* path, the manager's /jobs/{id}/market(-share)
+ * and the /market/freelancers/{id} profile card) through src/lib/mock-bench.ts,
+ * and the freelancer demo login is injected beside whatever account store the
+ * mock layer carries. In preview mode every role can log in and the bench
+ * feature works end to end; with NEXT_PUBLIC_API_BASE_URL set everything goes
+ * to the real FastAPI backend and none of this runs.
  */
 
 const TOKEN_KEY = "ats_access_token";
@@ -38,6 +46,10 @@ export function clearAuth() {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(REFRESH_KEY);
   localStorage.removeItem(USER_KEY);
+  try {
+    // the bench session rides its own key — cleared with everything else
+    localStorage.removeItem("ats_bench_current_user");
+  } catch { /* ignore */ }
 }
 
 export interface AuthUser {
@@ -317,6 +329,44 @@ function freelancerMock(
   throw new ApiError(404, `Mock route not found: ${method} /freelancers`);
 }
 
+// ==================== v180 — MANAGER'S BENCH DIRECTORY (sandbox mock) =====
+// The freelancers the MANAGER invited by email (network console → Invite).
+// localStorage-backed, seeded with the demo freelancer account so the
+// console is never empty on a fresh browser.
+
+interface ManagerFreelancerRow {
+  id: string;
+  name: string;
+  email: string;
+  submissions_count: number;
+  invited_at: string | null;
+}
+
+function readManagerFreelancerRows(): ManagerFreelancerRow[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = JSON.parse(localStorage.getItem("ats_manager_freelancers_mock") || "null") as ManagerFreelancerRow[] | null;
+    if (Array.isArray(raw)) return raw;
+  } catch { /* corrupted store — reseed */ }
+  const seed: ManagerFreelancerRow[] = [
+    {
+      id: "mf-farah",
+      name: "Farah Freelance",
+      email: "freelancer@example.com",
+      submissions_count: 0,
+      invited_at: new Date(Date.now() - 7 * 86400000).toISOString(),
+    },
+  ];
+  saveManagerFreelancerRows(seed);
+  return seed;
+}
+
+function saveManagerFreelancerRows(rows: ManagerFreelancerRow[]) {
+  if (typeof window !== "undefined") {
+    localStorage.setItem("ats_manager_freelancers_mock", JSON.stringify(rows));
+  }
+}
+
 async function mockRoute<T>(path: string, options: RequestInit = {}): Promise<T> {
   const { mockApi } = await import("@/lib/mock-db");
   const method = options.method || "GET";
@@ -328,6 +378,17 @@ async function mockRoute<T>(path: string, options: RequestInit = {}): Promise<T>
   const segments = url.pathname.replace(/^\/api\/v1\/?/, "").split("/").filter(Boolean);
 
   try {
+    // v180 — ARYM Freelancer Market + Bench (mock layer — mock-bench.ts).
+    // FIRST so the bench auth injection is installed before /auth/login is
+    // dispatched: the freelancer demo account answers here, every other
+    // account falls through to the store below untouched. benchRoute returns
+    // null for non-bench paths (falls through to the routes below).
+    {
+      const { benchRoute, installBenchAuth } = await import("@/lib/mock-bench");
+      installBenchAuth(mockApi);
+      const bench = benchRoute(method, segments, params, body);
+      if (bench !== null) return bench as T;
+    }
     // /auth/login
     if (segments[0] === "auth" && segments[1] === "login" && method === "POST") {
       return mockApi.auth.login(body.email, body.password) as T;
@@ -478,6 +539,11 @@ async function mockRoute<T>(path: string, options: RequestInit = {}): Promise<T>
     // /submissions/:id/stage
     if (segments[0] === "submissions" && segments[2] === "stage" && method === "PATCH") {
       return mockApi.submissions.updateStage(segments[1], body.stage) as T;
+    }
+    // v180 — /submissions/:id/split — the manager's SPLIT agreement on a bench
+    // submission (the network console's 60/40 split dialog)
+    if (segments[0] === "submissions" && segments[2] === "split" && method === "PATCH") {
+      return (mockApi.submissions as any).updateSplit(segments[1], Number(body.split_pct)) as T;
     }
     // /submissions/:id/notes — add a note to the submission timeline (with v42 note type)
     if (segments[0] === "submissions" && segments[2] === "notes" && method === "POST") {
@@ -693,6 +759,37 @@ async function mockRoute<T>(path: string, options: RequestInit = {}): Promise<T>
     // /manager/jobs
     if (segments[0] === "manager" && segments[1] === "jobs") {
       return (mockApi as any).manager.jobs() as T;
+    }
+    // v180 — /manager/network/freelancers — the manager's bench directory
+    // (GET the invited freelancers + POST the email invite that creates the
+    // freelancer login). localStorage-backed; the real router is
+    // backend/app/routers/compat_v1.py's bench directory.
+    if (segments[0] === "manager" && segments[1] === "network" && segments[2] === "freelancers" && !segments[3]) {
+      if (method === "GET") {
+        const rows = readManagerFreelancerRows();
+        return { items: rows, total: rows.length } as T;
+      }
+      if (method === "POST") {
+        const email = String(body.email || "").trim().toLowerCase();
+        if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new ApiError(400, "A valid email is required");
+        const rows = readManagerFreelancerRows();
+        if (rows.some((r) => r.email.toLowerCase() === email)) {
+          throw new ApiError(409, "This freelancer is already on your bench");
+        }
+        const first = String(body.first_name || "").trim();
+        const last = String(body.last_name || "").trim();
+        const name = [first, last].filter(Boolean).join(" ") || email.split("@")[0];
+        const row = {
+          id: `mf-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`,
+          name,
+          email,
+          submissions_count: 0,
+          invited_at: new Date().toISOString(),
+        };
+        rows.unshift(row);
+        saveManagerFreelancerRows(rows);
+        return { email, temp_password: "Welcome@123" } as T;
+      }
     }
 
     // ==================== v86 — ADMIN CONSOLE ====================
