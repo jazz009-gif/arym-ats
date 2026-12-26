@@ -262,8 +262,7 @@ function benchSubs(): BenchSub[] {
     const mk = (o: Partial<BenchSub> & { candidate_name: string; job: BenchJob; stage: string; phase: BenchSub["phase"] }): BenchSub => ({
       id: uid(), job_id: o.job.id, job_title: o.job.title, job_location: o.job.location,
       candidate_email: null, discipline: "RN", specialty: o.job.specialty || null,
-      status: "active", split_pct: null, weekly_gross: null, resume_file_name: null,
-      source: "freelancer", freelancer_user_id: BENCH_FREELANCER.id,
+      status: "active", source: "freelancer", freelancer_user_id: BENCH_FREELANCER.id,
       created_at: day(6), updated_at: day(1),
       activity_notes: [],
       candidate_name: o.candidate_name, stage: o.stage, phase: o.phase,
@@ -542,52 +541,52 @@ function requireFreelancer(): void {
 
 let installed = false;
 
-/** Add the freelancer demo login to whatever mockApi exists — WITHOUT
- *  touching any existing account. The full sandbox store keeps every other
- *  login working exactly as before; the lean preview store gains the same
- *  freelancer account through the same wrapper. */
-export function installBenchAuth(): void {
+/** Add the freelancer demo login to whatever mockApi the caller hands us —
+ *  SYNCHRONOUS (the router passes its already-imported store, so the first
+ *  /auth/login dispatch is covered too). WITHOUT touching any existing
+ *  account: the full sandbox store keeps every other login working exactly
+ *  as before; the lean preview store gains the same freelancer account
+ *  through the same wrapper. */
+export function installBenchAuth(mockApi: Record<string, any>): void {
   if (installed || typeof window === "undefined") return;
   installed = true;
   try {
-    import("@/lib/mock-db").then(({ mockApi }) => {
-      const auth = (mockApi as any).auth || ((mockApi as any).auth = {});
-      const origLogin = typeof auth.login === "function" ? auth.login.bind(auth) : null;
-      auth.login = (email: string, password: string) => {
-        if (BENCH_USERS[String(email || "").toLowerCase()]) {
-          return benchLogin(email, password);
+    const auth = (mockApi as any).auth || ((mockApi as any).auth = {});
+    const origLogin = typeof auth.login === "function" ? auth.login.bind(auth) : null;
+    auth.login = (email: string, password: string) => {
+      if (BENCH_USERS[String(email || "").toLowerCase()]) {
+        return benchLogin(email, password);
+      }
+      // any other account: clear the bench session first, then delegate
+      lsSave(LS_CURRENT, null);
+      if (origLogin) return origLogin(email, password);
+      throw new ApiError(401, "Invalid email or password");
+    };
+    const origMe = typeof auth.me === "function" ? auth.me.bind(auth) : null;
+    auth.me = () => {
+      const bench = benchCurrentUser();
+      if (bench) return bench;
+      if (origMe) return origMe();
+      throw new ApiError(401, "Could not validate credentials");
+    };
+    const origRefresh = typeof auth.refresh === "function" ? auth.refresh.bind(auth) : null;
+    auth.refresh = (refreshToken: string) => {
+      try {
+        const decoded = JSON.parse(atob(refreshToken));
+        if (decoded?.type === "refresh" && decoded.sub === BENCH_FREELANCER.id) {
+          lsSave(LS_CURRENT, BENCH_FREELANCER);
+          return {
+            access_token: benchToken(BENCH_FREELANCER.id, "access"),
+            refresh_token: benchToken(BENCH_FREELANCER.id, "refresh"),
+            token_type: "bearer",
+            expires_in: 1800,
+            user: { ...BENCH_FREELANCER, permissions: {} },
+          };
         }
-        // any other account: clear the bench session first, then delegate
-        lsSave(LS_CURRENT, null);
-        if (origLogin) return origLogin(email, password);
-        throw new ApiError(401, "Invalid email or password");
-      };
-      const origMe = typeof auth.me === "function" ? auth.me.bind(auth) : null;
-      auth.me = () => {
-        const bench = benchCurrentUser();
-        if (bench) return bench;
-        if (origMe) return origMe();
-        throw new ApiError(401, "Could not validate credentials");
-      };
-      const origRefresh = typeof auth.refresh === "function" ? auth.refresh.bind(auth) : null;
-      auth.refresh = (refreshToken: string) => {
-        try {
-          const decoded = JSON.parse(atob(refreshToken));
-          if (decoded?.type === "refresh" && decoded.sub === BENCH_FREELANCER.id) {
-            lsSave(LS_CURRENT, BENCH_FREELANCER);
-            return {
-              access_token: benchToken(BENCH_FREELANCER.id, "access"),
-              refresh_token: benchToken(BENCH_FREELANCER.id, "refresh"),
-              token_type: "bearer",
-              expires_in: 1800,
-              user: { ...BENCH_FREELANCER, permissions: {} },
-            };
-          }
-        } catch { /* not a bench token — fall through to the store */ }
-        if (origRefresh) return origRefresh(refreshToken);
-        throw new ApiError(401, "Invalid refresh token");
-      };
-    }).catch(() => { /* mock-db unavailable — nothing to patch */ });
+      } catch { /* not a bench token — fall through to the store */ }
+      if (origRefresh) return origRefresh(refreshToken);
+      throw new ApiError(401, "Invalid refresh token");
+    };
   } catch { /* never let the injection break the app */ }
 }
 
@@ -646,6 +645,16 @@ export function benchRoute(
       poc_email: String(body.poc_email ?? prev?.poc_email ?? "").trim(),
     };
     saveMarket(map);
+    // v180 — mirror the terms onto the LIVE store job when the jobs store
+    // registered a patch hook (the manager console's rows read
+    // network_visible / network_commission straight off /jobs)
+    try {
+      (globalThis as any)?.__arym_bench_patch_job?.(job.id, {
+        network_visible: body.network_visible !== false,
+        network_commission: map[job.id].commission || null,
+        network_slots: map[job.id].slots,
+      });
+    } catch { /* store not present — market state still saved */ }
     return marketStateOf(job);
   }
 
@@ -668,13 +677,22 @@ export function benchRoute(
     return freelancerStats(segments[2]);
   }
 
-  // ---------- the freelancer's /network/* surface ----------
+  // ---------- the /network/* surface (role-split — deps.py parity) ----------
+  // deps.py allows a freelancer on /network/* and refuses nothing else here;
+  // the POSTER surfaces (inbox) serve manager/admin, the PORTAL surfaces
+  // (my-stats / my-submissions / market-profile / market-jobs) serve the
+  // freelancer, the ENGAGED board is manager-only, and the job actions
+  // (questions / negotiate / market-submit) are freelancer actions.
   if (s0 !== "network") return null;
-  requireFreelancer();
+  const role = currentUser()?.role;
+  const isFreelancerRole = role === "freelancer";
 
-  if (segments[1] === "my-stats" && method === "GET") return myStats();
-  if (segments[1] === "my-submissions" && method === "GET") return mySubmissions();
-  if (segments[1] === "market-profile" && method === "GET") {
+  // freelancer-only portal reads
+  if (["my-stats", "my-submissions", "market-profile", "market-jobs"].includes(segments[1]) && method === "GET") {
+    if (!isFreelancerRole) throw new ApiError(403, "Freelancer account required");
+    if (segments[1] === "my-stats") return myStats();
+    if (segments[1] === "my-submissions") return mySubmissions();
+    if (segments[1] === "market-jobs") return marketJobs();
     const profile = ls<{ agency_name: string | null; verified: boolean; paid_at: string | null }>(LS_PROFILE, {
       agency_name: null, verified: false, paid_at: null,
     });
@@ -682,11 +700,9 @@ export function benchRoute(
       profile: profile.verified || profile.agency_name ? { ...profile } : null,
     };
   }
-  if (segments[1] === "market-jobs" && method === "GET") return marketJobs();
   if (segments[1] === "market-engaged" && method === "GET") {
     // the manager's board — same guard as market_v2
-    const role = currentUser()?.role;
-    if (role === "freelancer") throw new ApiError(403, "Manager or admin only");
+    if (isFreelancerRole) throw new ApiError(403, "Manager or admin only");
     const map = marketMap();
     const items: Record<string, unknown>[] = [];
     const seen = new Set<string>();
@@ -710,16 +726,18 @@ export function benchRoute(
     return { items, total: items.length };
   }
 
-  // the poster's bench inbox
+  // the bench inbox — BOTH roles (deps.py allows a freelancer on /network/*):
+  //   manager/admin → the POSTER inbox (questions + negotiations on their jobs)
+  //   freelancer    → their own sent questions/negotiations + the responses
   if (segments[1] === "inbox" && !segments[2] && method === "GET") {
-    const role = currentUser()?.role;
-    if (role === "freelancer") throw new ApiError(403, "Manager or admin only");
     const items = inboxItems();
-    return { items, total: items.length };
+    const visible = isFreelancerRole
+      ? items.filter((i) => i.freelancer_id === (currentUser()?.id || BENCH_FREELANCER.id))
+      : items;
+    return { items: visible, total: visible.length };
   }
   if (segments[1] === "inbox" && segments[3] === "respond" && method === "POST") {
-    const role = currentUser()?.role;
-    if (role === "freelancer") throw new ApiError(403, "Manager or admin only");
+    if (isFreelancerRole) throw new ApiError(403, "Manager or admin only");
     const items = inboxItems();
     const item = items.find((i) => i.id === segments[2]);
     if (!item) throw new ApiError(404, "Inbox item not found");
@@ -735,6 +753,7 @@ export function benchRoute(
 
   // a job action from the freelancer's Jobs tab
   if (segments[1] === "jobs" && segments[2]) {
+    if (!isFreelancerRole) throw new ApiError(403, "Freelancer account required");
     const jobId = segments[2];
     const job = findJob(jobId);
     if (!job) throw new ApiError(404, "Shared job not found");
