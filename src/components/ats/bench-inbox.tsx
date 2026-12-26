@@ -35,6 +35,9 @@ interface InboxItem {
   question: string | null;
   current_weekly: string | null;
   proposed_weekly_gross: string | null;
+  // v181 — the commission is negotiable too; the backend carries it on the
+  // same inbox row
+  proposed_commission: string | null;
   note: string | null;
   response: string | null;
   created_at: string | null;
@@ -221,16 +224,25 @@ export function BenchInboxCard() {
                       )}
                       {item.freelancer_name || "Freelancer"}
                       <span className="text-xs font-normal text-muted-foreground">
-                        · {item.kind === "question" ? "question" : "wants to negotiate weekly gross"} ·{" "}
+                        · {item.kind === "question" ? "question" : "wants to negotiate"} ·{" "}
                         {item.created_at ? new Date(item.created_at).toLocaleDateString() : ""}
                       </span>
                     </p>
                     <p className="mt-1 text-sm text-slate-700">
                       {item.kind === "question" ? item.question : (
                         <>
-                          <span className="line-through text-muted-foreground">{item.current_weekly || "—"}</span>
-                          {" → "}
-                          <span className="font-bold text-indigo-700">{item.proposed_weekly_gross}</span>
+                          {item.proposed_weekly_gross && (
+                            <>
+                              <span className="line-through text-muted-foreground">{item.current_weekly || "—"}</span>
+                              {" → "}
+                              <span className="font-bold text-indigo-700">{item.proposed_weekly_gross}</span>
+                            </>
+                          )}
+                          {item.proposed_commission && (
+                            <span className="ml-2 rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700">
+                              commission → {item.proposed_commission}
+                            </span>
+                          )}
                           {item.note ? <span className="ml-1 text-xs text-muted-foreground">— {item.note}</span> : null}
                         </>
                       )}
@@ -319,7 +331,7 @@ export function BenchInboxCard() {
                           {item.status}
                         </span>
                         <span className="text-slate-700">
-                          {item.kind === "negotiation" ? `Negotiation ${item.proposed_weekly_gross || ""}` : "Question"}
+                          {item.kind === "negotiation" ? `Negotiation ${[item.proposed_weekly_gross, item.proposed_commission].filter(Boolean).join(" · ") || ""}` : "Question"}
                         </span>
                         <span className="text-xs text-muted-foreground">on {item.job_title}</span>
                         {item.response && <span className="text-xs text-muted-foreground">— {item.response}</span>}

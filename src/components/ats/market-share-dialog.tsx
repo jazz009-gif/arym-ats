@@ -130,13 +130,13 @@ export function MarketShareDialog({ job, onClose, onDone }: {
                 id="ms-commission"
                 value={commission}
                 onChange={(e) => setCommission(e.target.value)}
-                placeholder="$300 per placement"
+                placeholder="25% of weekly gross"
                 className={!commission.trim() ? "border-red-300" : undefined}
               />
-              <p className="text-[11px] text-muted-foreground">compulsory — freelancers ko dikhega</p>
+              <p className="text-[11px] text-muted-foreground">Required — this is what freelancers see on the job.</p>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="ms-payout">Payout — kab milega *</Label>
+              <Label htmlFor="ms-payout">Payout — when it is paid *</Label>
               <Input
                 id="ms-payout"
                 value={payout}
@@ -144,11 +144,11 @@ export function MarketShareDialog({ job, onClose, onDone }: {
                 placeholder="Weekly — every Friday"
                 className={!payout.trim() ? "border-red-300" : undefined}
               />
-              <p className="text-[11px] text-muted-foreground">payout promise the freelancer sees</p>
+              <p className="text-[11px] text-muted-foreground">The payout promise the freelancer sees on the job.</p>
             </div>
           </div>
           <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-2">
-            <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Point of contact * <span className="font-medium normal-case text-slate-400">— freelancer ke expanded panel me dikhega</span></p>
+            <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Point of contact * <span className="font-medium normal-case text-slate-400">— shown on the freelancer's expanded panel</span></p>
             <div className="grid grid-cols-3 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="ms-poc-name">Name</Label>
