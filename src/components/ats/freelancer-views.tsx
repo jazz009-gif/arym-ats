@@ -16,17 +16,12 @@
 
 import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
+import { useAppStore } from "@/lib/app-store";
 import { apiFetch, ApiError } from "@/lib/api-client";
-import { Loader2, Inbox, Briefcase } from "lucide-react";
-import {
-  BadgeCheck,
-  ClipboardCheck,
-  Clock,
-  DollarSign,
-  Tag,
-  Undo2,
-  Wallet,
-} from "lucide-react";
+import { Loader2, Inbox, Briefcase, Wallet, UserRound, ArrowRight } from "lucide-react";
+import { BadgeCheck, ClipboardCheck } from "lucide-react";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { FreelancerJobsList } from "@/components/ats/freelancer-jobs-list";
 
@@ -39,8 +34,15 @@ interface MyStats {
   backed_out: { count: number; weekly_earning: number };
   in_review: { count: number; weekly_earning: number };
   total_weekly_earning: number;
-  // v178 — the agency's record on me: agency name + the verified badge
-  profile?: { agency_name: string | null; verified: boolean; paid_at: string | null } | null;
+  // v178 — the agency's record on me: agency name + the verified badge.
+  // v182 — payout_details rides along from /network/market-profile so the
+  // Profile card on the board can show "Saved / Not set".
+  profile?: {
+    agency_name: string | null;
+    verified: boolean;
+    paid_at: string | null;
+    payout_details?: string | null;
+  } | null;
 }
 
 interface MyRow {
@@ -104,40 +106,71 @@ function EmptyRow({ icon: Icon, title, body }: { icon: React.ElementType; title:
   );
 }
 
-function StatCard({ label, value, money, icon: Icon, tone }: {
-  label: string;
-  value: number;
-  money?: number | null;
+// =====================================================================================
+// Dashboard — v182 the ADMIN-STYLE board ("jese admin ka dashboard h wesa
+// freelancer me krde"): the recruiter dashboard's four clickable stage cards
+// in ONE row — Placements / Earnings / Market / Profile — each with its
+// mini-stat rows, then the latest-submissions panel. The recruiter funnel
+// itself stays out by design ("recruiter ka funnel chorke sub").
+// =====================================================================================
+
+interface MarketJobLite {
+  slots_left?: number;
+}
+
+function money0(n: number): string {
+  return `$${Math.round(n).toLocaleString()}`;
+}
+
+/** The recruiter dashboard's stage card, reused as-is for the bench board. */
+function BoardCard({ bg, iconCls, icon: Icon, badge, label, description, onClick, children }: {
+  bg: string;
+  iconCls: string;
   icon: React.ElementType;
-  tone: string;
+  badge: React.ReactNode;
+  label: string;
+  description: string;
+  onClick: () => void;
+  children?: React.ReactNode;
 }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4">
-      <div className="flex items-center gap-2">
-        <span className={cn("flex h-8 w-8 items-center justify-center rounded-lg", tone)}>
-          <Icon className="h-4 w-4" />
-        </span>
-        <div>
-          <p className="text-lg font-bold leading-tight text-slate-900">{value}</p>
-          <p className="text-xs text-muted-foreground">{label}</p>
+    <Card className={cn("premium-card border cursor-pointer transition-all hover:shadow-md", bg)} onClick={onClick}>
+      <CardContent className="p-4">
+        <div className="flex items-center justify-between">
+          <div className={cn("flex h-9 w-9 items-center justify-center rounded-lg shadow-sm", iconCls)}>
+            <Icon className="h-4 w-4" />
+          </div>
+          {badge}
         </div>
-      </div>
-      {money != null && money > 0 && (
-        <p className="mt-2 border-t border-slate-100 pt-2 text-sm font-bold text-emerald-700">
-          ${money.toLocaleString()}<span className="text-xs font-medium text-muted-foreground">/wk yours</span>
-        </p>
-      )}
-    </div>
+        <div className="mt-2">
+          <p className="text-base font-bold text-slate-900">{label}</p>
+          <p className="mt-0.5 truncate text-xs text-muted-foreground">{description}</p>
+        </div>
+        {children && <div className="mt-3 space-y-1 border-t border-slate-200/70 pt-2.5">{children}</div>}
+      </CardContent>
+    </Card>
   );
 }
 
-// =====================================================================================
-// Dashboard — the earnings board (no recruiter funnel)
-// =====================================================================================
+function MiniRow({ label, value, onClick }: { label: string; value: React.ReactNode; onClick?: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex w-full items-center justify-between rounded-md px-1.5 py-0.5 text-left transition-colors hover:bg-white"
+    >
+      <span className="text-[11px] font-medium text-slate-600">{label}</span>
+      <span className="text-xs font-bold text-slate-800">{value}</span>
+    </button>
+  );
+}
 
 export function FreelancerDashboard() {
   const { user } = useAuth();
+  const navigate = useAppStore((s) => s.navigate);
   const [stats, setStats] = useState<MyStats | null>(null);
+  const [market, setMarket] = useState<{ open: number; slotsLeft: number }>({ open: 0, slotsLeft: 0 });
+  const [rowCount, setRowCount] = useState(0);
   const [recent, setRecent] = useState<MyRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -145,13 +178,20 @@ export function FreelancerDashboard() {
   useEffect(() => {
     (async () => {
       try {
-        const [s, rows, prof] = await Promise.all([
+        const [s, rows, prof, mj] = await Promise.all([
           apiFetch<MyStats>("/api/v1/network/my-stats"),
           apiFetch<{ items: MyRow[] }>("/api/v1/network/my-submissions"),
           // v179 — the freelancer's own verification card (agency name + badge)
           apiFetch<{ profile: MyStats["profile"] }>("/api/v1/network/market-profile").catch(() => null),
+          // v182 — the market row for the board's Market card
+          apiFetch<{ items: MarketJobLite[] }>("/api/v1/network/market-jobs").catch(() => null),
         ]);
         setStats({ ...s, profile: prof?.profile ?? s.profile });
+        setMarket({
+          open: mj?.items.length ?? 0,
+          slotsLeft: (mj?.items ?? []).reduce((n, j) => n + Math.max(0, j.slots_left ?? 0), 0),
+        });
+        setRowCount(rows.items.length);
         setRecent(rows.items.slice(0, 5));
         setError(null);
       } catch (e) {
@@ -162,13 +202,18 @@ export function FreelancerDashboard() {
     })();
   }, []);
 
+  const goSubs = () => navigate("submissions");
+  const profile = stats?.profile ?? null;
+  const payoutSet = !!profile?.payout_details;
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
+      {/* Welcome header — the recruiter dashboard's shape */}
       <div>
         <h2 className="text-2xl font-bold tracking-tight text-slate-900">
           Welcome back, {user?.first_name || "Freelancer"}!
         </h2>
-        <p className="text-sm text-muted-foreground">Your bench earnings — every placement, every week</p>
+        <p className="text-sm text-muted-foreground">Your bench at a glance — earnings, the market and your rows</p>
       </div>
 
       {error && <ErrorRow message={error} />}
@@ -176,74 +221,91 @@ export function FreelancerDashboard() {
 
       {stats && (
         <>
-          {/* hero earning card */}
-          <div className="rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-50 to-white p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm">
-                  <Wallet className="h-5 w-5" />
-                </span>
-                <div>
-                  <p className="text-3xl font-extrabold tracking-tight text-emerald-700">
-                    ${stats.total_weekly_earning.toLocaleString()}
-                    <span className="text-base font-semibold text-emerald-600/80">/wk</span>
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    your weekly share — {stats.active.count} active placement{stats.active.count === 1 ? "" : "s"} earning now
-                  </p>
-                </div>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                weekly gross × your recorded split · updated live from the agency pipeline
-              </p>
-            </div>
+          {/* Four clickable stage cards in ONE row — Placements → Earnings → Market → Profile */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <BoardCard
+              bg="bg-emerald-50 border-emerald-200"
+              iconCls="bg-emerald-600 text-white"
+              icon={ClipboardCheck}
+              badge={<Badge variant="secondary" className="bg-white text-lg font-bold shadow-sm">{stats.active.count}</Badge>}
+              label="Active placements"
+              description="earning this week — your live rows"
+              onClick={goSubs}
+            >
+              <MiniRow label="Onboarding" value={stats.onboarding.count} onClick={goSubs} />
+              <MiniRow label="Offered" value={stats.offered.count} onClick={goSubs} />
+              <MiniRow label="In review" value={stats.in_review.count} onClick={goSubs} />
+              <MiniRow label="Backed out" value={stats.backed_out.count} onClick={goSubs} />
+            </BoardCard>
+
+            <BoardCard
+              bg="bg-amber-50 border-amber-200"
+              iconCls="bg-amber-500 text-white"
+              icon={Wallet}
+              badge={<Badge variant="secondary" className="bg-white text-sm font-bold text-emerald-700 shadow-sm">{money0(stats.total_weekly_earning)}/wk</Badge>}
+              label="Weekly earning"
+              description="gross × your recorded split, live"
+              onClick={goSubs}
+            >
+              <MiniRow label="Active — earning now" value={`${money0(stats.active.weekly_earning)}/wk`} onClick={goSubs} />
+              <MiniRow label="Onboarding" value={`${money0(stats.onboarding.weekly_earning)}/wk`} onClick={goSubs} />
+              <MiniRow label="Offered" value={`${money0(stats.offered.weekly_earning)}/wk`} onClick={goSubs} />
+            </BoardCard>
+
+            <BoardCard
+              bg="bg-blue-50 border-blue-200"
+              iconCls="bg-blue-600 text-white"
+              icon={Briefcase}
+              badge={<Badge variant="secondary" className="bg-white text-lg font-bold shadow-sm">{market.open}</Badge>}
+              label="Market jobs"
+              description="shared with the bench right now"
+              onClick={() => navigate("jobs")}
+            >
+              <MiniRow label="Slots open" value={market.slotsLeft} onClick={() => navigate("jobs")} />
+              <MiniRow label="My submissions" value={rowCount} onClick={goSubs} />
+            </BoardCard>
+
+            <BoardCard
+              bg="bg-violet-50 border-violet-200"
+              iconCls="bg-violet-600 text-white"
+              icon={UserRound}
+              badge={
+                profile?.verified ? (
+                  <Badge className="bg-emerald-600 text-[11px] font-bold text-white shadow-sm">
+                    <BadgeCheck className="mr-1 h-3 w-3" /> Verified
+                  </Badge>
+                ) : (
+                  <Badge variant="secondary" className="bg-white text-[11px] font-bold text-amber-600 shadow-sm">Not yet</Badge>
+                )
+              }
+              label="Agency profile"
+              description={profile?.agency_name || "your verified badge & payouts"}
+              onClick={() => navigate("freelancer-settings")}
+            >
+              <MiniRow label="Payment verified" value={profile?.verified ? "Yes" : "Pending"} onClick={() => navigate("freelancer-settings")} />
+              <MiniRow label="Payout details" value={payoutSet ? "Saved" : "Not set"} onClick={() => navigate("freelancer-settings")} />
+            </BoardCard>
           </div>
 
-          {/* v178 — my market profile: the agency's record on me */}
-          {stats.profile && (
-            <div className={cn(
-              "flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4",
-              stats.profile.verified ? "border-emerald-200 bg-emerald-50/60" : "border-amber-200 bg-amber-50/60",
-            )}>
-              <div className="flex items-center gap-3">
-                <span className={cn(
-                  "flex h-9 w-9 items-center justify-center rounded-lg",
-                  stats.profile.verified ? "bg-emerald-600 text-white" : "bg-amber-400 text-white",
-                )}>
-                  <BadgeCheck className="h-5 w-5" />
-                </span>
-                <div>
-                  <p className="text-sm font-bold text-slate-900">
-                    {stats.profile.agency_name || "Demo Healthcare Staffing"}
-                    {stats.profile.verified && (
-                      <span className="ml-2 inline-flex items-center rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">
-                        <BadgeCheck className="mr-1 h-3 w-3" /> Verified
-                      </span>
-                    )}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {stats.profile.verified
-                      ? `Payment received — the verified badge shows with every submission${stats.profile.paid_at ? ` since ${new Date(stats.profile.paid_at).toLocaleDateString()}` : ""}.`
-                      : "Not verified yet — pay the agency to get the verified badge on your profile."}
-                  </p>
-                </div>
-              </div>
+          {/* latest rows — the shared-panel slot under the card row */}
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">Latest submissions</h3>
+              <button
+                type="button"
+                onClick={goSubs}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline"
+              >
+                View all <ArrowRight className="h-3 w-3" />
+              </button>
             </div>
-          )}
-
-          {/* the board — everything EXCEPT the recruiter funnel */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-            <StatCard label="Active — earning now" value={stats.active.count} money={stats.active.weekly_earning} icon={DollarSign} tone="bg-emerald-50 text-emerald-700" />
-            <StatCard label="Onboarding" value={stats.onboarding.count} money={stats.onboarding.weekly_earning} icon={ClipboardCheck} tone="bg-amber-50 text-amber-700" />
-            <StatCard label="Offered" value={stats.offered.count} money={stats.offered.weekly_earning} icon={Tag} tone="bg-indigo-50 text-indigo-700" />
-            <StatCard label="Backed out" value={stats.backed_out.count} icon={Undo2} tone="bg-red-50 text-red-700" />
-            <StatCard label="Still in review" value={stats.in_review.count} icon={Clock} tone="bg-slate-50 text-slate-700" />
-          </div>
-
-          {/* recent rows */}
-          {recent.length > 0 && (
-            <div>
-              <h3 className="mb-2 text-base font-bold text-slate-900">Latest submissions</h3>
+            {recent.length === 0 ? (
+              <EmptyRow
+                icon={Briefcase}
+                title="No submissions yet"
+                body="Open the Jobs tab, pick a job with free slots and submit your first candidate."
+              />
+            ) : (
               <div className="space-y-2">
                 {recent.map((r) => (
                   <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3">
@@ -262,8 +324,8 @@ export function FreelancerDashboard() {
                   </div>
                 ))}
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </>
       )}
     </div>

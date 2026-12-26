@@ -21,8 +21,9 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { BadgeCheck, Camera, Loader2, Save, Trash2, Wallet } from "lucide-react";
+import { BadgeCheck, Camera, CircleDollarSign, Loader2, Save, Trash2, Wallet } from "lucide-react";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 
 interface MyProfile {
   agency_name: string | null;
@@ -84,6 +85,7 @@ function fileToSquareDataUrl(file: File): Promise<string> {
 
 export function FreelancerSettings() {
   const [profile, setProfile] = useState<MyProfile | null>(null);
+  const [weekly, setWeekly] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [savingPayout, setSavingPayout] = useState(false);
   const [savingPhoto, setSavingPhoto] = useState(false);
@@ -94,10 +96,15 @@ export function FreelancerSettings() {
   useEffect(() => {
     (async () => {
       try {
-        const d = await apiFetch<{ profile: MyProfile | null }>("/api/v1/network/market-profile");
+        const [d, st] = await Promise.all([
+          apiFetch<{ profile: MyProfile | null }>("/api/v1/network/market-profile"),
+          // v182 — the live earning, so the payout card can say where the money lands
+          apiFetch<{ total_weekly_earning: number }>("/api/v1/network/my-stats").catch(() => null),
+        ]);
         setProfile(d.profile);
         setForm(parsePayout(d.profile?.payout_details ?? null));
         setPhoto(d.profile?.photo ?? null);
+        setWeekly(st ? st.total_weekly_earning : null);
       } catch (e) {
         toast.error(e instanceof ApiError ? e.message : "Could not load your settings");
       } finally {
@@ -231,14 +238,25 @@ export function FreelancerSettings() {
 
           {/* Payout details */}
           <Card className="p-5">
-            <div className="flex items-center gap-2">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
-                <Wallet className="h-4 w-4" />
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+                  <Wallet className="h-4 w-4" />
+                </span>
+                <p className="font-bold text-slate-900">Payout details</p>
+              </div>
+              <span className={cn(
+                "rounded-full px-2.5 py-0.5 text-[11px] font-bold",
+                form.method || form.account ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700",
+              )}>
+                {form.method || form.account ? "Saved" : "Not set"}
               </span>
-              <p className="font-bold text-slate-900">Payout details</p>
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
               Where the agency sends your placement payouts. Keep the account ID exact — wrong details delay payments.
+              {weekly != null && weekly > 0 && (
+                <> You&apos;re earning <span className="font-bold text-emerald-700">${weekly.toLocaleString()}/wk</span> right now — payouts land in this account.</>
+              )}
             </p>
             <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
@@ -282,6 +300,25 @@ export function FreelancerSettings() {
                 {profile.verified ? " — payment received, verified." : " — not verified yet."}
               </p>
             )}
+          </Card>
+
+          {/* v182 — "kuch aur bhi kr": the payout process in plain words */}
+          <Card className="p-5">
+            <div className="flex items-center gap-2">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
+                <CircleDollarSign className="h-4 w-4" />
+              </span>
+              <p className="font-bold text-slate-900">How you get paid</p>
+            </div>
+            <ol className="mt-3 space-y-2 text-sm text-slate-700">
+              <li className="flex gap-2"><span className="font-bold text-emerald-700">1.</span> Submit a candidate from a job with an open slot — the agency reviews it like any recruiter submission.</li>
+              <li className="flex gap-2"><span className="font-bold text-emerald-700">2.</span> When the agency accepts, they set your split — your weekly earning is the placement&apos;s gross weekly × your split.</li>
+              <li className="flex gap-2"><span className="font-bold text-emerald-700">3.</span> The agency&apos;s payout promise is printed on every job — hold them to it.</li>
+              <li className="flex gap-2"><span className="font-bold text-emerald-700">4.</span> Payouts go to the account above. If an agreed payout runs late, raise it with Ask Question — every message is logged, and repeated delays drop the agency&apos;s rating.</li>
+            </ol>
+            <p className="mt-3 border-t border-slate-100 pt-3 text-[11px] text-muted-foreground">
+              Keep these details current — a wrong account number is the most common reason a payout gets delayed.
+            </p>
           </Card>
         </>
       )}
