@@ -9,8 +9,7 @@
 // client's notes. Actions: Email, Post, Copy, Submit Candidate, Ask Question
 // and Negotiate Weekly Gross — the recruiter's action set, no claim step:
 // a slot is consumed by the freelancer's first submission (server-enforced).
-// Data: /api/v1/network/market-jobs only — everything else is refused
-// server-side.
+// Data: /api/v1/network/jobs only — everything else is refused server-side.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch, ApiError } from "@/lib/api-client";
@@ -30,8 +29,9 @@ import {
 import { Label } from "@/components/ui/label";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
-  BadgeCheck, Briefcase, Building2, Check, ChevronDown, ChevronLeft, ChevronRight,
-  Copy, DollarSign, Facebook, HelpCircle, Loader2, Mail, Phone, Search, Send,
+  Briefcase, Building2, Check, ChevronDown, ChevronLeft, ChevronRight,
+  Copy, DollarSign, Facebook, HelpCircle, Loader2, Mail, Search, Send,
+  UserRound, CalendarClock,
 } from "lucide-react";
 import { format } from "date-fns";
 import { toast } from "sonner";
@@ -39,7 +39,7 @@ import { cn } from "@/lib/utils";
 import { JobStatusBadge } from "@/components/ats/jobs-list";
 
 /* ------------------------------------------------------------------ */
-/* API shape — the v179 /network/market-jobs feed item                 */
+/* API shape — the v179 /network/jobs feed item                        */
 /* ------------------------------------------------------------------ */
 
 interface MarketJob {
@@ -88,8 +88,11 @@ interface MarketJob {
 const COLUMNS: { id: string; label: string; width: number; locked?: boolean }[] = [
   { id: "select", label: "Select", width: 40, locked: true },
   { id: "job_id_posted", label: "Job ID / Posted", width: 96, locked: true },
+  // v182 — Slots LEADS the table (owner: "slot start me dikhara") and
+  // Commission rides right after it ("comission dikha uske baad. 25% ya kuch").
+  { id: "openings", label: "Slots", width: 96 },
+  { id: "commission", label: "Commission", width: 104 },
   { id: "status", label: "Status", width: 104 },
-  { id: "openings", label: "Openings", width: 92 },
   { id: "profession", label: "Profession", width: 100 },
   { id: "hospital", label: "Facility", width: 192 },
   { id: "shift", label: "Shift / Guaranteed Hours", width: 102 },
@@ -146,6 +149,21 @@ function payDisplay(j: MarketJob): string | null {
     : j.weekly_pay || null;
 }
 
+/** v182 — "start kitne din me h": the countdown to the job's start date. */
+function startCountdown(d?: string | null): { main: string; sub: string; tone: string } {
+  if (!d) return { main: "TBD", sub: "Start date not set", tone: "text-slate-500" };
+  const days = Math.ceil((new Date(d).getTime() - Date.now()) / 86_400_000);
+  if (days > 1) return { main: `In ${days} days`, sub: fmtDate(d), tone: "text-emerald-700" };
+  if (days === 1) return { main: "Tomorrow", sub: fmtDate(d), tone: "text-emerald-700" };
+  if (days === 0) return { main: "Today", sub: fmtDate(d), tone: "text-amber-600" };
+  const ago = -days;
+  return {
+    main: "Already started",
+    sub: `${ago} day${ago === 1 ? "" : "s"} ago · ${fmtDate(d)}`,
+    tone: "text-slate-700",
+  };
+}
+
 /** The Email / Post / Copy text — the same "Job Details" format the agency
  *  uses, minus anything internal (no client, no bill rate — by design). */
 function buildJobText(j: MarketJob): string {
@@ -198,8 +216,7 @@ export function QuestionDialog({ job, onClose, onDone }: { job: MarketJob; onClo
         <DialogHeader>
           <DialogTitle>Ask a question — {job.title}</DialogTitle>
           <DialogDescription>
-            Your question goes straight to the admin who posted this job — it shows on their dashboard and their
-            notifications. The answer lands in YOUR notifications.
+            Your question goes straight to the admin who posted this job — the answer lands in your notifications.
           </DialogDescription>
         </DialogHeader>
         <Textarea
@@ -238,42 +255,49 @@ export function QuestionDialog({ job, onClose, onDone }: { job: MarketJob; onClo
 }
 
 export function NegotiateDialog({ job, onClose, onDone }: { job: MarketJob; onClose: () => void; onDone: () => void }) {
-  const [proposed, setProposed] = useState("");
-  const [note, setNote] = useState("");
+  // v181 — the commission is negotiable too: either field alone is a valid
+  // proposal (owner: "zaroori nhi gross weekly krra ho comission bhi
+  // negotitate kr sakta h"). The "Why" field is gone ("why ko option mt kr").
+  const [gross, setGross] = useState("");
+  const [commission, setCommission] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const canSend = !busy && (gross.trim().length > 0 || commission.trim().length > 0);
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Negotiate weekly gross — {job.title}</DialogTitle>
+          <DialogTitle>Negotiate — {job.title}</DialogTitle>
           <DialogDescription>
-            Posted weekly gross is {payDisplay(job) || "—"} — propose your number. The admin who posted the job accepts
-            or declines from their dashboard.
+            Posted gross: {payDisplay(job) || "—"} · Posted commission: {job.commission || "—"}. Propose new terms — the admin
+            who posted the job accepts or declines from their dashboard.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <div className="space-y-1.5">
-            <Label htmlFor="neg-proposed">Your proposed weekly gross</Label>
-            <Input id="neg-proposed" value={proposed} onChange={(e) => setProposed(e.target.value)} placeholder="e.g. $2,600/wk" />
+            <Label htmlFor="neg-gross">Proposed weekly gross</Label>
+            <Input id="neg-gross" value={gross} onChange={(e) => setGross(e.target.value)} placeholder="e.g. $2,600/wk" />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="neg-note">Why (optional)</Label>
-            <Textarea id="neg-note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Candidate experience, competing offers…" />
+            <Label htmlFor="neg-commission">Proposed commission</Label>
+            <Input id="neg-commission" value={commission} onChange={(e) => setCommission(e.target.value)} placeholder="e.g. 25%" />
           </div>
         </div>
         {error && <ErrorRow message={error} />}
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button
-            disabled={busy || !proposed.trim()}
+            disabled={!canSend}
             onClick={async () => {
               setBusy(true);
               setError(null);
               try {
                 await apiFetch(`/api/v1/network/jobs/${job.id}/negotiate`, {
                   method: "POST",
-                  body: JSON.stringify({ proposed_weekly_gross: proposed.trim(), note: note.trim() || null }),
+                  body: JSON.stringify({
+                    proposed_weekly_gross: gross.trim() || null,
+                    proposed_commission: commission.trim() || null,
+                  }),
                 });
                 onDone();
               } catch (e) {
@@ -283,7 +307,7 @@ export function NegotiateDialog({ job, onClose, onDone }: { job: MarketJob; onCl
             }}
           >
             {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
-            Send negotiation
+            Send proposal
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -292,21 +316,21 @@ export function NegotiateDialog({ job, onClose, onDone }: { job: MarketJob; onCl
 }
 
 export function SubmitCandidateDialog({ job, onClose, onDone }: { job: MarketJob; onClose: () => void; onDone: () => void }) {
+  // v181 — the owner's flow: name + number + email + the resume upload ONLY.
+  // The hint explains what happens after: the agency verifies credibility,
+  // then names the documents and the payout — proceed only if the candidate
+  // has agreed. The sensitive vault is never touched.
   const [form, setForm] = useState({
     first_name: "",
     last_name: "",
     email: "",
     phone: "",
-    discipline: job.profession || "",
-    specialty: "",
-    city: "",
-    state: "",
-    notes: "",
     resume_file_name: "",
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+  const resumeRef = useRef<HTMLInputElement>(null);
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
 
   return (
@@ -315,8 +339,9 @@ export function SubmitCandidateDialog({ job, onClose, onDone }: { job: MarketJob
         <DialogHeader>
           <DialogTitle>Submit candidate — {job.title}</DialogTitle>
           <DialogDescription>
-            Basic fields only — the sensitive vault is never touched. The agency reviews it on the normal pipeline and
-            every stage move lands in your notifications.
+            Share the candidate&apos;s name, phone number and email, and attach the resume — the agency uses these to verify
+            the candidate. Once approved, the agency will confirm the required documents and the payout amount. Proceed
+            only if the candidate has agreed.
           </DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-3">
@@ -329,36 +354,31 @@ export function SubmitCandidateDialog({ job, onClose, onDone }: { job: MarketJob
             <Input id="fsc-last" value={form.last_name} onChange={set("last_name")} />
           </div>
           <div className="space-y-1.5">
+            <Label htmlFor="fsc-phone">Phone number</Label>
+            <Input id="fsc-phone" type="tel" value={form.phone} onChange={set("phone")} />
+          </div>
+          <div className="space-y-1.5">
             <Label htmlFor="fsc-email">Email</Label>
             <Input id="fsc-email" type="email" value={form.email} onChange={set("email")} />
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="fsc-phone">Phone</Label>
-            <Input id="fsc-phone" value={form.phone} onChange={set("phone")} />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="fsc-discipline">Discipline</Label>
-            <Input id="fsc-discipline" value={form.discipline} onChange={set("discipline")} placeholder="RN / PT / CNA…" />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="fsc-specialty">Specialty</Label>
-            <Input id="fsc-specialty" value={form.specialty} onChange={set("specialty")} placeholder="ICU / Med-Surg…" />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="fsc-city">City</Label>
-            <Input id="fsc-city" value={form.city} onChange={set("city")} />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="fsc-state">State</Label>
-            <Input id="fsc-state" value={form.state} onChange={set("state")} placeholder="CA" />
-          </div>
           <div className="col-span-2 space-y-1.5">
-            <Label htmlFor="fsc-resume">Resume file name</Label>
-            <Input id="fsc-resume" value={form.resume_file_name} onChange={set("resume_file_name")} placeholder="kiran-resume.pdf" />
-          </div>
-          <div className="col-span-2 space-y-1.5">
-            <Label htmlFor="fsc-notes">Notes</Label>
-            <Textarea id="fsc-notes" rows={2} value={form.notes} onChange={set("notes")} />
+            <Label htmlFor="fsc-resume">Resume</Label>
+            <input
+              ref={resumeRef}
+              id="fsc-resume"
+              type="file"
+              accept=".pdf,.doc,.docx"
+              className="hidden"
+              onChange={(e) => setForm((f) => ({ ...f, resume_file_name: e.target.files?.[0]?.name || "" }))}
+            />
+            <div className="flex items-center gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => resumeRef.current?.click()}>
+                Upload resume
+              </Button>
+              <span className={cn("truncate text-xs", form.resume_file_name ? "font-semibold text-slate-700" : "text-slate-400")}>
+                {form.resume_file_name || "PDF, DOC or DOCX"}
+              </span>
+            </div>
           </div>
         </div>
         {error && <ErrorRow message={error} />}
@@ -370,7 +390,10 @@ export function SubmitCandidateDialog({ job, onClose, onDone }: { job: MarketJob
               setBusy(true);
               setError(null);
               try {
-                await apiFetch(`/api/v1/network/jobs/${job.id}/market-submit`, { method: "POST", body: JSON.stringify(form) });
+                await apiFetch(`/api/v1/network/jobs/${job.id}/market-submit`, {
+                  method: "POST",
+                  body: JSON.stringify({ ...form, discipline: job.profession || null }),
+                });
                 onDone();
               } catch (e) {
                 setError(errText(e));
@@ -497,8 +520,26 @@ export function FreelancerJobsList() {
         );
       case "status":
         return <td className="px-2 py-2.5" key={colId}><JobStatusBadge value={job.status || "open"} /></td>;
-      case "openings":
-        return <td className="px-2 py-2.5" key={colId}><Stack main={String(job.openings ?? 1)} sub={`${job.submission_count ?? 0} submitted`} /></td>;
+      case "openings": {
+        // v181 — Slots: the market's slot state wins once the job is shared
+        const st = job.slots_total ?? 0;
+        const stTaken = job.slots_taken ?? 0;
+        return (
+          <td className="px-2 py-2.5" key={colId}>
+            <Stack
+              main={st > 0 ? `${stTaken}/${st} slots` : String(job.openings ?? 1)}
+              sub={`${job.submission_count ?? 0} submitted`}
+            />
+          </td>
+        );
+      }
+      // v181 — Commission right after Slots; the payout promise rides as the sub-line
+      case "commission":
+        return (
+          <td className="px-2 py-2.5" key={colId}>
+            <Stack main={job.commission || "—"} sub={job.market_payout || undefined} />
+          </td>
+        );
       case "profession":
         return <td className="px-2 py-2.5" key={colId}><Stack main={job.profession || job.title || "—"} /></td>;
       case "hospital":
@@ -545,6 +586,8 @@ export function FreelancerJobsList() {
     const slotsTotal = job.slots_total ?? 0;
     const mine = job.my_submissions ?? 0;
     const blocked = slotsLeft === 0 && mine === 0;
+    // v182 — the expanded row's start countdown (computed once per row)
+    const startInfo = startCountdown(job.start_date);
     const rows: React.ReactNode[] = [
       <tr
         key={job.id}
@@ -563,25 +606,13 @@ export function FreelancerJobsList() {
           <Checkbox checked={isSel} onCheckedChange={(v) => toggleSelect(job.id, v === true)} aria-label={`Select ${job.title}`} className="data-[state=checked]:bg-emerald-600 data-[state=checked]:border-emerald-600" />
         </td>
         {COLUMNS.filter((c) => c.id !== "select" && c.id !== "expand").map((c) => cellFor(job, c.id))}
-        {/* the market chips live beside the expander — slots + engagement */}
+        {/* v182 — only the engagement chip rides beside the expander now; the
+            slots state lives in its own LEAD column (owner: "slot start me") */}
         <td className="px-2 py-2.5" key="market-chips">
           <div className="flex items-center justify-end gap-1.5">
             {mine > 0 && (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">
                 <Check className="h-2.5 w-2.5" /> On it · {mine}
-              </span>
-            )}
-            {slotsTotal > 0 && (
-              <span className={cn(
-                "rounded-full px-2 py-0.5 text-[10px] font-semibold",
-                slotsLeft > 0 ? "bg-blue-50 text-blue-700" : "bg-red-50 text-red-700",
-              )}>
-                {slotsLeft > 0 ? `${slotsLeft}/${slotsTotal} slots` : "Slots full"}
-              </span>
-            )}
-            {job.commission && (
-              <span className="hidden rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 xl:inline">
-                {job.commission}
               </span>
             )}
           </div>
@@ -602,133 +633,109 @@ export function FreelancerJobsList() {
       rows.push(
         <tr key={`${job.id}-exp`} className="border-b border-slate-200">
           <td colSpan={COLUMNS.length + 1} className="px-4 pt-2 pb-4">
-            <div className="flex flex-col lg:flex-row gap-4">
-              {/* LEFT 60% — Agency Information + Point of Contact INSTEAD of
-                  the deal sheet, then the recruiter-parity action row */}
-              <div className="min-w-0 w-full lg:w-3/5 space-y-3">
-                <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/40 p-4 shadow-sm">
-                  <div className="flex items-center justify-between">
-                    <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-emerald-700">
-                      <Building2 className="h-3.5 w-3.5" /> Agency Information
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-col lg:flex-row gap-4">
+                {/* LEFT 60% — v182 the agency's details ("konsi agency h"), the
+                    start countdown ("start kitne din me h") and the point of
+                    contact by NAME only ("details mt dikha bs naam") */}
+                <div className="min-w-0 w-full lg:w-3/5 space-y-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/40 p-4 shadow-sm">
+                      <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-emerald-700">
+                        <Building2 className="h-3.5 w-3.5" /> Agency Information
+                      </p>
+                      <p className="mt-2 text-lg font-extrabold text-slate-900">{job.agency_name || "ARYM Staffing"}</p>
+                      <p className="mt-1 text-xs text-slate-600">
+                        Payout promise: <span className="font-semibold text-slate-800">{job.market_payout || "—"}</span>
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        Posted {fmtDate(job.posted_at)} · Commission {job.commission || "—"}
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-slate-200/80 bg-white p-4 shadow-sm">
+                      <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
+                        <CalendarClock className="h-3.5 w-3.5" /> Start
+                      </p>
+                      <p className={cn("mt-2 text-lg font-extrabold", startInfo.tone)}>{startInfo.main}</p>
+                      <p className="mt-1 text-xs text-slate-600">{startInfo.sub}</p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        Duration {job.duration || "—"}{job.end_date ? ` · ends ${fmtDate(job.end_date)}` : ""}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-slate-200/80 bg-white p-4 shadow-sm">
+                    <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
+                      <UserRound className="h-3.5 w-3.5" /> Point of Contact
                     </p>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">
-                      <BadgeCheck className="h-3 w-3" /> Verified agency
-                    </span>
+                    <p className="mt-2 text-sm font-bold text-slate-900">{job.poc_name || "—"}</p>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Contact details stay with the agency desk — use Ask Question on this page and the answer
+                      lands in your notifications.
+                    </p>
                   </div>
-                  <p className="mt-2 text-lg font-extrabold text-slate-900">{job.agency_name || "ARYM Staffing"}</p>
-                  <div className="mt-2 grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">
-                    <div className="flex justify-between gap-2 sm:block">
-                      <span className="text-xs text-slate-500">Commission</span>
-                      <span className="font-semibold text-slate-900 sm:ml-2">{job.commission || "—"}</span>
-                    </div>
-                    <div className="flex justify-between gap-2 sm:block">
-                      <span className="text-xs text-slate-500">Payout</span>
-                      <span className="font-semibold text-slate-900 sm:ml-2">{job.market_payout || "—"}</span>
-                    </div>
-                    <div className="flex justify-between gap-2 sm:block">
-                      <span className="text-xs text-slate-500">Gross weekly</span>
-                      <span className="font-semibold text-emerald-700 sm:ml-2">{payDisplay(job) || "—"}</span>
-                    </div>
-                    <div className="flex justify-between gap-2 sm:block">
-                      <span className="text-xs text-slate-500">Slots</span>
-                      <span className="font-semibold text-slate-900 sm:ml-2">
-                        {slotsTotal > 0 ? `${Math.min(slotsTotal, (job.slots_taken ?? 0) + (mine > 0 ? 1 : 0))} of ${slotsTotal} used` : "—"}
-                      </span>
-                    </div>
-                  </div>
-                  {job.description && (
-                    <p className="mt-2 border-t border-emerald-100 pt-2 text-[13px] leading-relaxed text-slate-700">{job.description}</p>
-                  )}
                 </div>
 
-                <div className="rounded-lg border border-slate-200/80 bg-white p-4 shadow-sm">
-                  <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
-                    <Phone className="h-3.5 w-3.5" /> Point of Contact
-                  </p>
-                  <div className="mt-2 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
-                    <div>
-                      <p className="text-xs text-slate-500">Name</p>
-                      <p className="font-semibold text-slate-900">{job.poc_name || "—"}</p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-slate-500">Number</p>
-                      {job.poc_phone ? (
-                        <a href={`tel:${job.poc_phone.replace(/[^+\d]/g, "")}`} className="font-semibold text-emerald-700 hover:underline">{job.poc_phone}</a>
-                      ) : (
-                        <p className="font-semibold text-slate-900">—</p>
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-xs text-slate-500">Email</p>
-                      {job.poc_email ? (
-                        <a href={`mailto:${job.poc_email}`} className="truncate font-semibold text-emerald-700 hover:underline">{job.poc_email}</a>
-                      ) : (
-                        <p className="font-semibold text-slate-900">—</p>
-                      )}
+                {/* RIGHT 40% — client notes: the same height as the agency stack,
+                    scrollable inside (v181) */}
+                <div className="min-w-0 w-full lg:w-2/5">
+                  <div className="flex h-full min-h-[220px] flex-col rounded-lg border border-slate-200 bg-white p-3">
+                    <label className="text-xs font-semibold text-slate-700">Client Notes</label>
+                    <div className="mt-1 flex-1 overflow-y-auto rounded-md border border-slate-100 bg-slate-50/50 p-2.5 text-[13px] text-slate-700 whitespace-pre-wrap scrollbar-premium">
+                      {job.client_notes || job.description || <span className="text-slate-400">No notes on this job.</span>}
                     </div>
                   </div>
-                  <p className="mt-2 text-[11px] text-slate-500">Number and email straight from the manager — call or write for anything the job sheet does not answer.</p>
-                </div>
-
-                {/* the recruiter-parity action row */}
-                <div className="flex flex-wrap gap-2">
-                  <TooltipProvider>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <div>
-                          <Button
-                            size="sm" variant="outline"
-                            className={blocked ? "text-slate-400" : undefined}
-                            disabled={blocked}
-                            onClick={() => setSubmitJob(job)}
-                          >
-                            <Send className="mr-1.5 h-4 w-4" /> Submit Candidate
-                          </Button>
-                        </div>
-                      </TooltipTrigger>
-                      {blocked ? <TooltipContent>Slots full — all {slotsTotal} slots are taken on this job</TooltipContent> : null}
-                    </Tooltip>
-                  </TooltipProvider>
-                  <Button size="sm" variant="outline" onClick={() => setQuestionJob(job)}>
-                    <HelpCircle className="mr-1.5 h-4 w-4" /> Ask Question
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => setNegotiateJob(job)}>
-                    <DollarSign className="mr-1.5 h-4 w-4" /> Negotiate Weekly Gross
-                  </Button>
-                  <Button
-                    size="sm" variant="outline"
-                    onClick={() => {
-                      const text = buildJobText(job);
-                      copyText(text);
-                      window.location.href = `mailto:?subject=${encodeURIComponent(`${job.title} — ${job.location || ""}`)}&body=${encodeURIComponent(text)}`;
-                    }}
-                  >
-                    <Mail className="mr-1.5 h-4 w-4" /> Email
-                  </Button>
-                  <Button
-                    size="sm" variant="outline"
-                    onClick={() => {
-                      copyText(buildJobText(job));
-                      window.open("https://www.facebook.com/", "_blank");
-                    }}
-                  >
-                    <Facebook className="mr-1.5 h-4 w-4" /> Post
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => copyText(buildJobText(job))}>
-                    <Copy className="mr-1.5 h-4 w-4" /> Copy
-                  </Button>
                 </div>
               </div>
 
-              {/* RIGHT 40% — the client's notes (read-only, no AI button —
-                  the summary endpoint is staff-only) */}
-              <div className="min-w-0 w-full lg:w-2/5">
-                <div className="h-full rounded-lg border border-slate-200 bg-white p-3">
-                  <label className="text-xs font-semibold text-slate-700">Client Notes</label>
-                  <div className="mt-1 min-h-[190px] max-h-[320px] overflow-y-auto rounded-md bg-slate-50/50 border border-slate-100 p-2.5 text-[13px] text-slate-700 whitespace-pre-wrap scrollbar-premium">
-                    {job.client_notes || job.description || <span className="text-slate-400">No notes on this job.</span>}
-                  </div>
-                </div>
+              {/* v181 — the action row sits BELOW the client notes, spanning the
+                  same width as the agency panel stack */}
+              <div className="flex flex-wrap gap-2">
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <div>
+                        <Button
+                          size="sm" variant="outline"
+                          className={blocked ? "text-slate-400" : undefined}
+                          disabled={blocked}
+                          onClick={() => setSubmitJob(job)}
+                        >
+                          <Send className="mr-1.5 h-4 w-4" /> Submit Candidate
+                        </Button>
+                      </div>
+                    </TooltipTrigger>
+                    {blocked ? <TooltipContent>Slots full — all {slotsTotal} slots are taken on this job</TooltipContent> : null}
+                  </Tooltip>
+                </TooltipProvider>
+                <Button size="sm" variant="outline" onClick={() => setQuestionJob(job)}>
+                  <HelpCircle className="mr-1.5 h-4 w-4" /> Ask Question
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setNegotiateJob(job)}>
+                  <DollarSign className="mr-1.5 h-4 w-4" /> Negotiate
+                </Button>
+                <Button
+                  size="sm" variant="outline"
+                  onClick={() => {
+                    const text = buildJobText(job);
+                    copyText(text);
+                    window.location.href = `mailto:?subject=${encodeURIComponent(`${job.title} — ${job.location || ""}`)}&body=${encodeURIComponent(text)}`;
+                  }}
+                >
+                  <Mail className="mr-1.5 h-4 w-4" /> Email
+                </Button>
+                <Button
+                  size="sm" variant="outline"
+                  onClick={() => {
+                    copyText(buildJobText(job));
+                    window.open("https://www.facebook.com/", "_blank");
+                  }}
+                >
+                  <Facebook className="mr-1.5 h-4 w-4" /> Post
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => copyText(buildJobText(job))}>
+                  <Copy className="mr-1.5 h-4 w-4" /> Copy
+                </Button>
               </div>
             </div>
           </td>
@@ -857,7 +864,7 @@ export function FreelancerJobsList() {
               <colgroup>
                 <col style={{ width: "40px" }} />
                 {COLUMNS.filter((c) => c.id !== "select" && c.id !== "expand").map((c) => (
-                  <col key={c.id} style={{ width: `${c.width}px" }} />
+                  <col key={c.id} style={{ width: `${c.width}px` }} />
                 ))}
                 <col style={{ width: "160px" }} />
                 <col style={{ width: "40px" }} />
