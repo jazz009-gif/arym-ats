@@ -2831,36 +2831,44 @@ def network_job_question(job_id: str, body: BenchQuestionIn, db: Session = Depen
 
 
 class BenchNegotiateIn(BaseModel):
-    proposed_weekly_gross: str
+    # v181 — either field alone is a valid proposal: the commission is
+    # negotiable too, the weekly gross is no longer mandatory on its own.
+    proposed_weekly_gross: str | None = None
+    proposed_commission: str | None = None
     note: str | None = None
 
 
 @router.post("/network/jobs/{job_id}/negotiate", status_code=201)
 def network_job_negotiate(job_id: str, body: BenchNegotiateIn, db: Session = Depends(get_db),
                           auth: AuthContext = Depends(require_auth)) -> dict:
-    """The Negotiate Weekly Gross button: the freelancer proposes a number; it
-    lands on the job poster's dashboard + bell to accept or decline."""
+    """The Negotiate button: the freelancer proposes a weekly gross, a
+    commission, or both; it lands on the job poster's dashboard + bell to
+    accept or decline."""
     _require_freelancer(auth)
     org = org_scope(auth)
     proposed = (body.proposed_weekly_gross or "").strip()
-    if not proposed:
-        raise HTTPException(400, "Proposed weekly gross is required")
+    if not proposed and not (body.proposed_commission or "").strip():
+        raise HTTPException(400, "Propose a weekly gross, a commission, or both")
     job = _get_shared_job(db, org, job_id)
     target = _job_bench_target(db, job)
     if target is None:
         raise HTTPException(409, "No agency receiver configured for this job")
     name, _ = _actor(db, auth)
+    commission = (body.proposed_commission or "").strip() or None
+    what = " + ".join(x for x in (f"gross {proposed}" if proposed else "", f"commission {commission}" if commission else "") if x) or "terms"
     a = Activity(
         organization_id=org, actor_id=auth.user_id, kind="bench.negotiation",
-        summary=f"Weekly-gross negotiation on {job.title}: {proposed}",
+        summary=f"Negotiation on {job.title}: {what}",
         meta={
-            "title": f"Weekly-gross negotiation from {name}",
-            "description": f"{job.title} — proposed {proposed} (posted: {job.weekly_pay or 'n/a'})",
+            "title": f"Negotiation from {name}",
+            "description": f"{job.title} — proposed {what} (posted gross: {job.weekly_pay or 'n/a'}"
+                           + (f", posted commission: {job.network_commission}" if job.network_commission else "") + ")",
             "posted_by": target, "notify_user_id": target,
             "job_id": job.id, "job_title": job.title,
             "freelancer_id": auth.user_id, "freelancer_name": name,
             "current_weekly": job.weekly_pay or None,
             "proposed_weekly_gross": proposed,
+            "proposed_commission": commission,
             "note": (body.note or "").strip() or None,
             "status": "open",
         },
@@ -2900,6 +2908,7 @@ def network_inbox(db: Session = Depends(get_db), auth: AuthContext = Depends(req
             "question": m.get("question"),
             "current_weekly": m.get("current_weekly"),
             "proposed_weekly_gross": m.get("proposed_weekly_gross"),
+            "proposed_commission": m.get("proposed_commission"),
             "note": m.get("note"),
             "response": m.get("response"),
             "created_at": _iso(a.created_at),
@@ -2937,7 +2946,7 @@ def network_inbox_respond(activity_id: str, body: BenchRespondIn, db: Session = 
     m["responded_by"] = name
     m["responded_at"] = _now().isoformat()
     a.meta = m
-    label = "question" if is_question else f"weekly-gross negotiation ({m.get('proposed_weekly_gross') or '—'})"
+    label = "question" if is_question else f"negotiation ({m.get('proposed_weekly_gross') or m.get('proposed_commission') or '—'})"
     db.add(Activity(
         organization_id=org, actor_id=auth.user_id, kind="bench.response",
         summary=f"{name} {action} your {label} on {m.get('job_title')}.",
