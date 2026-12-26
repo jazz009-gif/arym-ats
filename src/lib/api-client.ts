@@ -1,14 +1,6 @@
 /**
  * Frontend API client — talks to Next.js API routes.
  * Automatically attaches JWT access token from localStorage.
- *
- * v180 (fix) — the mock router now ALSO serves the ARYM Freelancer Market +
- * Bench surface (every /network/* path, the manager's /jobs/{id}/market(-share)
- * and the /market/freelancers/{id} profile card) through src/lib/mock-bench.ts,
- * and the freelancer demo login is injected beside whatever account store the
- * mock layer carries. In preview mode every role can log in and the bench
- * feature works end to end; with NEXT_PUBLIC_API_BASE_URL set everything goes
- * to the real FastAPI backend and none of this runs.
  */
 
 const TOKEN_KEY = "ats_access_token";
@@ -46,10 +38,6 @@ export function clearAuth() {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(REFRESH_KEY);
   localStorage.removeItem(USER_KEY);
-  try {
-    // the bench session rides its own key — cleared with everything else
-    localStorage.removeItem("ats_bench_current_user");
-  } catch { /* ignore */ }
 }
 
 export interface AuthUser {
@@ -130,7 +118,7 @@ export async function apiFetch<T>(
   options: RequestInit = {}
 ): Promise<T> {
   // Sandbox: use mock adapter only when NEXT_PUBLIC_API_BASE_URL is empty
-  const { API_BASE } = await import("@/lib/mock-db");
+  const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "";
   if (!API_BASE) {
     const { mockApi } = await import("@/lib/mock-db");
     return mockRoute<T>(path, options);
@@ -146,15 +134,14 @@ export async function apiFetch<T>(
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const url = `${API_BASE}${path}`;
-  let resp = await fetch(url, { ...options, headers });
+  let resp = await fetch(`${API_BASE}${path}`, { ...options, headers });
 
   // Try refresh on 401
   if (resp.status === 401) {
     const newToken = await refreshAccessToken();
     if (newToken) {
       headers["Authorization"] = `Bearer ${newToken}`;
-      resp = await fetch(url, { ...options, headers });
+      resp = await fetch(`${API_BASE}${path}`, { ...options, headers });
     } else {
       clearAuth();
       if (typeof window !== "undefined") {
@@ -190,7 +177,9 @@ export async function apiFetch<T>(
 
 // ==================== v172 — FREELANCERS (sandbox mock) ====================
 // The freelancer bench pool for mock mode — localStorage-backed, the same
-// contract as app/routers/freelancers.py (Paginated envelope + status counts).
+// contract as backend/app/routers/freelancers.py (Paginated envelope + status
+// counts). v180 — registered in the router below; the bench/market endpoints
+// (/network/*, /jobs/{id}/market*, /market/freelancers/*) live in mock-bench.ts.
 
 interface FreelancerMockRow {
   id: string;
@@ -423,8 +412,8 @@ async function mockRoute<T>(path: string, options: RequestInit = {}): Promise<T>
     if (segments[0] === "auth" && segments[1] === "change-password" && method === "POST") {
       return (mockApi as any).auth.changePassword(body) as T;
     }
-    // v172 — /freelancers — the freelancer bench pool (localStorage-backed in
-    // the sandbox; the production router is app/routers/freelancers.py)
+    // v172/v180 — /freelancers — the freelancer bench pool (localStorage-backed
+    // in the sandbox; the production router is backend/app/routers/freelancers.py)
     if (segments[0] === "freelancers") {
       return freelancerMock(method, segments, params, body) as T;
     }
@@ -1324,6 +1313,18 @@ export interface Job {
   // v48 — job assignment (manager → recruiters)
   assigned_to?: string[];
   assigned_names?: string[];
+  // v178 — freelancer market share (manager-only publish; slots + range)
+  network_visible?: boolean;
+  network_commission?: string;
+  network_slots?: number;
+  slots_taken?: number;
+  weekly_pay_min?: string | null;
+  weekly_pay_max?: string | null;
+  // v179 — payout promise + point of contact (dialog prefill on update)
+  market_payout?: string | null;
+  market_poc_name?: string | null;
+  market_poc_phone?: string | null;
+  market_poc_email?: string | null;
   calculation_inputs?: Record<string, unknown> | null;
   calculation_results?: Record<string, unknown> | null;
   submissions?: JobSubmission[];
@@ -1370,6 +1371,18 @@ export interface JobListItem {
   // v48 — job assignment (manager → recruiters)
   assigned_to?: string[];
   assigned_names?: string[];
+  // v178 — freelancer market share (manager-only publish; slots + range)
+  network_visible?: boolean;
+  network_commission?: string;
+  network_slots?: number;
+  slots_taken?: number;
+  weekly_pay_min?: string | null;
+  weekly_pay_max?: string | null;
+  // v179 — payout promise + point of contact (dialog prefill on update)
+  market_payout?: string | null;
+  market_poc_name?: string | null;
+  market_poc_phone?: string | null;
+  market_poc_email?: string | null;
   created_at: string;
   updated_at: string;
 }
