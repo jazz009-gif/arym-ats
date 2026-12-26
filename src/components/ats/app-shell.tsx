@@ -47,7 +47,13 @@ import { NetworkPage } from "@/components/ats/network";
 // Jobs feed with weekly pay + client notes / Submissions) and the freelancer
 // directory list (PR #2's external-recruiter bench pool). ADDITIVE.
 import { FreelancerDashboard, FreelancerJobs, FreelancerSubmissions } from "@/components/ats/freelancer-views";
+// v181 — the freelancer's own Settings (profile photo + payout details).
+import { FreelancerSettings } from "@/components/ats/freelancer-settings";
 import { FreelancersList } from "@/components/ats/freelancers-list";
+// Bench v2 — the bench inbox card: the admin dashboard carries it UNDER the
+// original AdminOverview (v181 — the full admin dashboard is restored; the
+// inbox is an additive card, not a replacement landing).
+import { BenchInboxCard } from "@/components/ats/bench-inbox";
 
 export function AppShell() {
   // v164 — GLOBAL CRASH CAPTURE ("kitne baar crash hua"): every runtime
@@ -87,9 +93,19 @@ export function AppShell() {
   // never bounced — their console is always complete.
   useEffect(() => {
     if (!user) return;
-    // Bench v2 — the freelancer's three tabs; anything else snaps back
+    // Bench v2 — the freelancer's own tabs; anything else snaps back
     if (user.role === "freelancer") {
-      if (view !== "dashboard" && view !== "jobs" && view !== "submissions") navigate("dashboard");
+      if (view !== "dashboard" && view !== "jobs" && view !== "submissions" && view !== "freelancer-settings") navigate("dashboard");
+      return;
+    }
+    // ARYM Bench — the Network console is MANAGEMENT-only ("Manager or admin
+    // only" on the backend): a recruiter/employee landing on the stale view
+    // bounces home instead of staring at the 403 error row.
+    if (
+      view === "network" &&
+      !(user.role === "admin" || user.role === "manager" || user.role === "superadmin" || user.is_secondary_admin === true)
+    ) {
+      navigate("dashboard");
       return;
     }
     if (user.role === "admin" || user.role === "superadmin") return;
@@ -157,9 +173,17 @@ export function AppShell() {
                 ) : isSuper ? (
                   // v89 — super admin: org's admin console in org mode, platform overview otherwise
                   inOrgMode ? <AdminOverview /> : <SuperOverview />
-                ) : isAdmin || isSecondaryAdmin ? (
-                  // v86 — the admin console · v139 — the secondary admin's
-                  // Dashboard tab is the SAME admin overview ("dashboard admin wala")
+                ) : isAdmin ? (
+                  // v181 — the ORIGINAL admin dashboard is back (owner: "admin ka
+                  // dashboard kaha gyab hogya"): the full overview below, and the
+                  // bench inbox rides UNDER it as an additive card.
+                  <>
+                    <AdminOverview />
+                    <div className="mt-6"><BenchInboxCard /></div>
+                  </>
+                ) : isSecondaryAdmin ? (
+                  // v139 — the secondary admin's Dashboard tab stays the
+                  // original admin overview page
                   <AdminOverview />
                 ) : isManager || isEmployee ? (
                   // v49 — the manager's team dashboard · v139 — the employee
@@ -173,6 +197,7 @@ export function AppShell() {
                   stale store view can never flash agency data. */}
               {isFreelancer && view === "submissions" && <FreelancerSubmissions />}
               {isFreelancer && view === "jobs" && <FreelancerJobs />}
+              {isFreelancer && view === "freelancer-settings" && <FreelancerSettings />}
               {/* ARYM Bench — the manager/admin console (invite freelancers, share
                   jobs to the network, review bench submissions with the split). */}
               {!isFreelancer && view === "network" && <NetworkPage />}
