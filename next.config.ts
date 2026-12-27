@@ -2,14 +2,15 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  /* config options here */
   typescript: {
     ignoreBuildErrors: true,
   },
   reactStrictMode: false,
   // Dev server only: Next 16 blocks its own dev resources for every host
   // other than the allowed ones, which leaves the page blank when the app is
-  // opened as 127.0.0.1. No effect on production builds.
-  allowedDevOrigins: ["127.0.0.1", "localhost"],
+  // opened from the preview gateway. No effect on production builds.
+  allowedDevOrigins: ["*.space-z.ai", "127.0.0.1", "localhost"],
   async rewrites() {
     // /backend-proxy/* is forwarded to the backend. NEXT reads this when the
     // config runs: for `next dev` that is every start (so a shell variable
