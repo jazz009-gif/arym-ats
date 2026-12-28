@@ -515,7 +515,11 @@ export function Topbar() {
               className={cn(
                 "flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all",
                 isActive
-                  ? "bg-emerald-600 text-white shadow-sm shadow-emerald-600/25"
+                  ? // v183 — the freelancer's portal reads DARK PURPLE; every
+                    // other role keeps the app's emerald.
+                    isFreelancer
+                    ? "bg-violet-700 text-white shadow-sm shadow-violet-700/25"
+                    : "bg-emerald-600 text-white shadow-sm shadow-emerald-600/25"
                   : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
               )}
             >
