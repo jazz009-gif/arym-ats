@@ -22,6 +22,8 @@ import { Loader2, Inbox, Briefcase, Wallet, UserRound, ArrowRight } from "lucide
 import { BadgeCheck, ClipboardCheck } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { FreelancerJobsList } from "@/components/ats/freelancer-jobs-list";
 
@@ -56,6 +58,10 @@ interface MyRow {
   weekly_gross: number | null;
   weekly_earning: number | null;
   activity_notes: { id: string; note: string; user_name: string; created_at: string }[];
+  // v183 — the resume-approval gate + the rest-of-documents stage
+  resume_file_name?: string | null;
+  resume_approved?: boolean;
+  market_documents?: { certificates?: string[]; references?: string[]; other?: string[] } | null;
   created_at: string | null;
   updated_at: string | null;
 }
@@ -63,11 +69,11 @@ interface MyRow {
 const STAGE_CLS: Record<string, string> = {
   NEW: "bg-slate-100 text-slate-700",
   REVIEW: "bg-blue-100 text-blue-700",
-  APPROVED: "bg-emerald-100 text-emerald-700",
+  APPROVED: "bg-violet-100 text-violet-800",
   FEEDBACK: "bg-amber-100 text-amber-700",
   INTERVIEW: "bg-violet-100 text-violet-700",
   OFFER: "bg-indigo-100 text-indigo-700",
-  PLACED: "bg-emerald-600 text-white",
+  PLACED: "bg-violet-700 text-white",
   REJECTED: "bg-red-100 text-red-700",
 };
 
@@ -224,8 +230,8 @@ export function FreelancerDashboard() {
           {/* Four clickable stage cards in ONE row — Placements → Earnings → Market → Profile */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <BoardCard
-              bg="bg-emerald-50 border-emerald-200"
-              iconCls="bg-emerald-600 text-white"
+              bg="bg-violet-50 border-violet-200"
+              iconCls="bg-violet-700 text-white"
               icon={ClipboardCheck}
               badge={<Badge variant="secondary" className="bg-white text-lg font-bold shadow-sm">{stats.active.count}</Badge>}
               label="Active placements"
@@ -242,7 +248,7 @@ export function FreelancerDashboard() {
               bg="bg-amber-50 border-amber-200"
               iconCls="bg-amber-500 text-white"
               icon={Wallet}
-              badge={<Badge variant="secondary" className="bg-white text-sm font-bold text-emerald-700 shadow-sm">{money0(stats.total_weekly_earning)}/wk</Badge>}
+              badge={<Badge variant="secondary" className="bg-white text-sm font-bold text-violet-800 shadow-sm">{money0(stats.total_weekly_earning)}/wk</Badge>}
               label="Weekly earning"
               description="gross × your recorded split, live"
               onClick={goSubs}
@@ -271,7 +277,7 @@ export function FreelancerDashboard() {
               icon={UserRound}
               badge={
                 profile?.verified ? (
-                  <Badge className="bg-emerald-600 text-[11px] font-bold text-white shadow-sm">
+                  <Badge className="bg-violet-700 text-[11px] font-bold text-white shadow-sm">
                     <BadgeCheck className="mr-1 h-3 w-3" /> Verified
                   </Badge>
                 ) : (
@@ -294,7 +300,7 @@ export function FreelancerDashboard() {
               <button
                 type="button"
                 onClick={goSubs}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-violet-800 hover:underline"
               >
                 View all <ArrowRight className="h-3 w-3" />
               </button>
@@ -315,7 +321,7 @@ export function FreelancerDashboard() {
                     </div>
                     <div className="flex items-center gap-2">
                       {r.weekly_earning != null && r.weekly_earning > 0 && (
-                        <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700">
+                        <span className="rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-bold text-violet-800">
                           ${r.weekly_earning.toLocaleString()}/wk
                         </span>
                       )}
@@ -346,6 +352,88 @@ export function FreelancerJobs() {
 // Submissions — the manager-style stage view of MY rows
 // =====================================================================================
 
+/* v183 — the rest-of-documents stage: after the agency approves the resume,
+   the freelancer uploads certificates / references / anything else the
+   agency asked for. File NAMES ride the market contract; nothing else is
+   collected ("uska naam nahi jayega"). */
+function DocumentsPanel({ submissionId, resume, docs }: {
+  submissionId: string;
+  resume: string | null;
+  docs: { certificates?: string[]; references?: string[]; other?: string[] } | null;
+}) {
+  const [state, setState] = useState({
+    certificates: docs?.certificates || [],
+    references: docs?.references || [],
+    other: docs?.other || [],
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const uploadRow = (kind: "certificates" | "references" | "other", label: string) => (
+    <label className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs">
+      <span className="font-semibold text-slate-700">{label}</span>
+      <input
+        type="file"
+        multiple
+        className="ml-auto max-w-[55%] text-[11px] text-slate-500 file:mr-2 file:rounded-md file:border-0 file:bg-violet-50 file:px-2 file:py-1 file:text-xs file:font-semibold file:text-violet-800 hover:file:bg-violet-100"
+        onChange={(e) => {
+          const names = Array.from(e.target.files || []).map((f) => f.name);
+          if (names.length) setState((s) => ({ ...s, [kind]: [...s[kind], ...names] }));
+        }}
+      />
+    </label>
+  );
+  const attached = state.certificates.length + state.references.length + state.other.length;
+  return (
+    <div className="mt-3 rounded-lg border border-violet-200 bg-violet-50/40 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-violet-800">
+          <ClipboardCheck className="h-3.5 w-3.5" /> Resume approved — upload the rest of the documents
+        </p>
+        {resume && <span className="truncate text-[11px] text-slate-500">resume: {resume}</span>}
+      </div>
+      <div className="mt-2 space-y-1.5">
+        {uploadRow("certificates", "Certificates")}
+        {uploadRow("references", "References")}
+        {uploadRow("other", "Anything else the agency asked for")}
+      </div>
+      {error && <p className="mt-2 text-xs font-medium text-red-600">{error}</p>}
+      <Button
+        size="sm" className="mt-2 h-8 bg-violet-700 text-white hover:bg-violet-800"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setError(null);
+          try {
+            const d = await apiFetch<{ market_documents: typeof state }>(
+              `/api/v1/network/submissions/${submissionId}/market-documents`,
+              { method: "POST", body: JSON.stringify(state) },
+            );
+            setState({
+              certificates: d.market_documents?.certificates || [],
+              references: d.market_documents?.references || [],
+              other: d.market_documents?.other || [],
+            });
+            toast.success("Documents uploaded — the agency can see them now.");
+          } catch (e) {
+            setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : "Upload failed");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {busy && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}
+        Save documents
+      </Button>
+      {attached > 0 && (
+        <p className="mt-1.5 text-[11px] text-slate-600">
+          {state.certificates.length} certificate(s) · {state.references.length} reference(s) ·{" "}
+          {state.other.length} other — attached
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function FreelancerSubmissions() {
   const [rows, setRows] = useState<MyRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -371,7 +459,7 @@ export function FreelancerSubmissions() {
     <div className="space-y-4">
       <div>
         <h1 className="flex items-center gap-2 text-xl font-bold text-slate-900">
-          <Inbox className="h-5 w-5 text-emerald-600" />
+          <Inbox className="h-5 w-5 text-violet-700" />
           Submissions
         </h1>
         <p className="mt-0.5 text-sm text-muted-foreground">
@@ -398,7 +486,7 @@ export function FreelancerSubmissions() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {r.weekly_earning != null && r.weekly_earning > 0 && (
-                    <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700">
+                    <span className="rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-bold text-violet-800">
                       you earn ${r.weekly_earning.toLocaleString()}/wk
                     </span>
                   )}
@@ -422,6 +510,15 @@ export function FreelancerSubmissions() {
                     </p>
                   ))}
                 </div>
+              )}
+              {/* v183 — the resume-approval gate: approved → the documents
+                  stage opens; otherwise the freelancer sees the wait state */}
+              {r.resume_approved ? (
+                <DocumentsPanel submissionId={r.id} resume={r.resume_file_name ?? null} docs={r.market_documents ?? null} />
+              ) : (
+                <p className="mt-3 border-t border-slate-100 pt-2 text-xs text-muted-foreground">
+                  Resume under review — the rest of the documents unlock once the agency approves it.
+                </p>
               )}
             </div>
           ))}
