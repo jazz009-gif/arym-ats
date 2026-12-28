@@ -123,6 +123,13 @@ export function MarketShareDialog({ job, onClose, onDone }: {
               <Input id="ms-max" value={maxPay} onChange={(e) => setMaxPay(e.target.value)} placeholder="$2,400" />
             </div>
           </div>
+          {/* v183 — the deal terms are the AGENCY'S proposal: labelled as
+              "Proposed by you (the agency)" so the freelancer's appeal later
+              reads against it. The commission is expressed against the WHOLE
+              CONTRACT (travel agencies pay in a lump, not weekly). */}
+          <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+            Proposed by you <span className="font-medium normal-case text-slate-400">(the agency)</span>
+          </p>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="ms-commission">Commission *</Label>
@@ -130,21 +137,22 @@ export function MarketShareDialog({ job, onClose, onDone }: {
                 id="ms-commission"
                 value={commission}
                 onChange={(e) => setCommission(e.target.value)}
-                placeholder="25% of weekly gross"
+                placeholder="25% of the whole contract"
                 className={!commission.trim() ? "border-red-300" : undefined}
               />
               <p className="text-[11px] text-muted-foreground">Required — this is what freelancers see on the job.</p>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="ms-payout">Payout — when it is paid *</Label>
+              <Label htmlFor="ms-payout">When will you pay? *</Label>
               <Input
                 id="ms-payout"
                 value={payout}
                 onChange={(e) => setPayout(e.target.value)}
-                placeholder="Weekly — every Friday"
                 className={!payout.trim() ? "border-red-300" : undefined}
               />
-              <p className="text-[11px] text-muted-foreground">The payout promise the freelancer sees on the job.</p>
+              <p className="text-[11px] text-muted-foreground">
+                Write it yourself — no suggestions. The freelancer sees this exact text on the job.
+              </p>
             </div>
           </div>
           <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-2">
