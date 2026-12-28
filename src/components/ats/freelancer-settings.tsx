@@ -207,7 +207,7 @@ export function FreelancerSettings() {
                 <div className="flex items-center gap-2">
                   <p className="font-bold text-slate-900">Profile photo</p>
                   {profile?.verified && (
-                    <span className="inline-flex items-center rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">
+                    <span className="inline-flex items-center rounded-full bg-violet-700 px-2 py-0.5 text-[11px] font-bold text-white">
                       <BadgeCheck className="mr-1 h-3 w-3" /> Verified
                     </span>
                   )}
@@ -240,14 +240,14 @@ export function FreelancerSettings() {
           <Card className="p-5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-50 text-violet-800">
                   <Wallet className="h-4 w-4" />
                 </span>
                 <p className="font-bold text-slate-900">Payout details</p>
               </div>
               <span className={cn(
                 "rounded-full px-2.5 py-0.5 text-[11px] font-bold",
-                form.method || form.account ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700",
+                form.method || form.account ? "bg-violet-50 text-violet-800" : "bg-amber-50 text-amber-700",
               )}>
                 {form.method || form.account ? "Saved" : "Not set"}
               </span>
@@ -255,7 +255,7 @@ export function FreelancerSettings() {
             <p className="mt-1 text-xs text-muted-foreground">
               Where the agency sends your placement payouts. Keep the account ID exact — wrong details delay payments.
               {weekly != null && weekly > 0 && (
-                <> You&apos;re earning <span className="font-bold text-emerald-700">${weekly.toLocaleString()}/wk</span> right now — payouts land in this account.</>
+                <> You&apos;re earning <span className="font-bold text-violet-800">${weekly.toLocaleString()}/wk</span> right now — payouts land in this account.</>
               )}
             </p>
             <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -311,10 +311,10 @@ export function FreelancerSettings() {
               <p className="font-bold text-slate-900">How you get paid</p>
             </div>
             <ol className="mt-3 space-y-2 text-sm text-slate-700">
-              <li className="flex gap-2"><span className="font-bold text-emerald-700">1.</span> Submit a candidate from a job with an open slot — the agency reviews it like any recruiter submission.</li>
-              <li className="flex gap-2"><span className="font-bold text-emerald-700">2.</span> When the agency accepts, they set your split — your weekly earning is the placement&apos;s gross weekly × your split.</li>
-              <li className="flex gap-2"><span className="font-bold text-emerald-700">3.</span> The agency&apos;s payout promise is printed on every job — hold them to it.</li>
-              <li className="flex gap-2"><span className="font-bold text-emerald-700">4.</span> Payouts go to the account above. If an agreed payout runs late, raise it with Ask Question — every message is logged, and repeated delays drop the agency&apos;s rating.</li>
+              <li className="flex gap-2"><span className="font-bold text-violet-800">1.</span> Submit a candidate from a job with an open slot — the agency reviews it like any recruiter submission.</li>
+              <li className="flex gap-2"><span className="font-bold text-violet-800">2.</span> When the agency accepts, they set your split — your weekly earning is the placement&apos;s gross weekly × your split.</li>
+              <li className="flex gap-2"><span className="font-bold text-violet-800">3.</span> The agency&apos;s payout promise is printed on every job — hold them to it.</li>
+              <li className="flex gap-2"><span className="font-bold text-violet-800">4.</span> Payouts go to the account above. If an agreed payout runs late, raise it with Ask Question — every message is logged, and repeated delays drop the agency&apos;s rating.</li>
             </ol>
             <p className="mt-3 border-t border-slate-100 pt-3 text-[11px] text-muted-foreground">
               Keep these details current — a wrong account number is the most common reason a payout gets delayed.
