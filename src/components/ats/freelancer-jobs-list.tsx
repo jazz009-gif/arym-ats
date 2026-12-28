@@ -1,15 +1,25 @@
 "use client";
 
-// v179 — the freelancer's Jobs tab, rebuilt to the owner's spec: EXACTLY the
-// recruiter's Jobs table — same columns, same rows, same bulk Email / Post /
-// Copy, same expand — with ONLY two columns removed (Client + Bill Rate stay
-// internal) and the expanded row swapped: instead of the deal sheet the
-// freelancer gets the AGENCY INFORMATION + the POINT OF CONTACT (name /
-// phone / email, captured by the manager on the market share) beside the
-// client's notes. Actions: Email, Post, Copy, Submit Candidate, Ask Question
-// and Negotiate Weekly Gross — the recruiter's action set, no claim step:
-// a slot is consumed by the freelancer's first submission (server-enforced).
-// Data: /api/v1/network/jobs only — everything else is refused server-side.
+// v179+v184 — the freelancer's Jobs tab, rebuilt to the owner's spec: EXACTLY
+// the recruiter's Jobs table — same columns, same rows, same bulk Email /
+// Post / Copy, same expand — with ONLY two columns removed (Client + Bill
+// Rate stay internal) and the expanded row swapped: instead of the deal
+// sheet the freelancer gets ONE AGENCY INFORMATION box with EVERYTHING
+// under it (name, website, placements, typical onboarding, the ONE-TIME
+// payment — the POC decides the timing and tells beforehand — and the
+// POINT OF CONTACT by NAME ONLY). v184 owner's calls: the Start box is
+// GONE ("start date ki zaroorat nahi"), the purple On-it chip is GONE,
+// the client notes sit BESIDE the agency box at the SAME SIZE with no
+// scrolling inside, the action buttons SPREAD below, the appeal shows the
+// posted terms then "You are proposing" with an OPTIONAL upload and zero
+// hint paragraphs. v183: the recruiter's FILTER bar rides on top (same place, the
+// Client filter gone), Negotiate is now APPEAL (a gross challenge needs
+// proof, a commission challenge doesn't), and Submit Candidate is
+// RESUME-ONLY — no name, no email, no phone; the rest of the documents
+// unlock after the agency approves the resume. No claim step: a slot is
+// consumed by the freelancer's first submission (server-enforced).
+// Data: /api/v1/network/market-jobs only — everything else is refused
+// server-side.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch, ApiError } from "@/lib/api-client";
@@ -21,6 +31,10 @@ import { Input } from "@/components/ui/input";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -30,13 +44,14 @@ import { Label } from "@/components/ui/label";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   Briefcase, Building2, Check, ChevronDown, ChevronLeft, ChevronRight,
-  Copy, DollarSign, Facebook, HelpCircle, Loader2, Mail, Search, Send,
-  UserRound, CalendarClock,
+  Copy, DollarSign, Facebook, Globe, HelpCircle, Loader2, Mail, Search, Send,
+  SlidersHorizontal, UserRound, X,
 } from "lucide-react";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { JobStatusBadge } from "@/components/ats/jobs-list";
+import { US_STATES } from "@/lib/jobs-excel";
 
 /* ------------------------------------------------------------------ */
 /* API shape — the v179 /network/jobs feed item                        */
@@ -78,6 +93,10 @@ interface MarketJob {
   poc_phone: string | null;
   poc_email: string | null;
   agency_name: string | null;
+  // v183 — the agency card facts (website / placements / typical onboarding)
+  agency_website?: string | null;
+  agency_placements?: number | null;
+  agency_onboarding_days?: number | null;
   posted_at: string | null;
 }
 
@@ -106,6 +125,30 @@ const COLUMNS: { id: string; label: string; width: number; locked?: boolean }[] 
 
 /** Max jobs processed at once via bulk Email / Post / Copy (recruiter parity). */
 const BULK_MAX = 20;
+
+/* v183 — the recruiter's filter set, SAME visual, minus Client (the market
+   never carries client data) and minus Specialty (not in the shared feed). */
+const COMPACT_STATES = new Set([
+  "AL", "AZ", "AR", "CO", "CT", "DE", "FL", "GA", "ID", "IN", "IA", "KS", "KY", "LA",
+  "ME", "MD", "MS", "MO", "MT", "NE", "NH", "NJ", "NM", "NC", "ND", "OH", "OK", "PA",
+  "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY", "DC",
+]);
+const COMPACT_LIST = [...COMPACT_STATES];
+const NON_COMPACT_LIST = US_STATES.filter((s) => !COMPACT_STATES.has(s.code)).map((s) => s.code);
+const PROFESSIONS = ["RN", "Allied", "LPN/LVN", "IT"];
+const TYPE_OPTIONS = ["Travel", "Permanent", "Per Diem"];
+const SHIFT_FILTERS = ["Day", "Night", "Mid", "Rotating", "8h", "10h", "12h"];
+
+function Chip({ label, onClear }: { label: string; onClear: () => void }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700 capitalize shadow-sm">
+      {label}
+      <button onClick={onClear} className="text-slate-400 transition-colors hover:text-slate-900" aria-label={`Remove ${label}`}>
+        <X className="h-3 w-3" />
+      </button>
+    </span>
+  );
+}
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
@@ -147,21 +190,6 @@ function payDisplay(j: MarketJob): string | null {
   return j.weekly_pay_min && j.weekly_pay_max
     ? `${j.weekly_pay_min} – ${j.weekly_pay_max}`
     : j.weekly_pay || null;
-}
-
-/** v182 — "start kitne din me h": the countdown to the job's start date. */
-function startCountdown(d?: string | null): { main: string; sub: string; tone: string } {
-  if (!d) return { main: "TBD", sub: "Start date not set", tone: "text-slate-500" };
-  const days = Math.ceil((new Date(d).getTime() - Date.now()) / 86_400_000);
-  if (days > 1) return { main: `In ${days} days`, sub: fmtDate(d), tone: "text-emerald-700" };
-  if (days === 1) return { main: "Tomorrow", sub: fmtDate(d), tone: "text-emerald-700" };
-  if (days === 0) return { main: "Today", sub: fmtDate(d), tone: "text-amber-600" };
-  const ago = -days;
-  return {
-    main: "Already started",
-    sub: `${ago} day${ago === 1 ? "" : "s"} ago · ${fmtDate(d)}`,
-    tone: "text-slate-700",
-  };
 }
 
 /** The Email / Post / Copy text — the same "Job Details" format the agency
@@ -216,7 +244,7 @@ export function QuestionDialog({ job, onClose, onDone }: { job: MarketJob; onClo
         <DialogHeader>
           <DialogTitle>Ask a question — {job.title}</DialogTitle>
           <DialogDescription>
-            Your question goes straight to the admin who posted this job — the answer lands in your notifications.
+            The POC will respond — the answer lands in your notifications.
           </DialogDescription>
         </DialogHeader>
         <Textarea
@@ -254,33 +282,53 @@ export function QuestionDialog({ job, onClose, onDone }: { job: MarketJob; onClo
   );
 }
 
-export function NegotiateDialog({ job, onClose, onDone }: { job: MarketJob; onClose: () => void; onDone: () => void }) {
-  // v181 — the commission is negotiable too: either field alone is a valid
-  // proposal (owner: "zaroori nhi gross weekly krra ho comission bhi
-  // negotitate kr sakta h"). The "Why" field is gone ("why ko option mt kr").
+export function AppealDialog({ job, onClose, onDone }: { job: MarketJob; onClose: () => void; onDone: () => void }) {
+  // v184 — the owner's appeal, stripped to what he asked: the TOP shows what
+  // is already up there (the agency's posted commission + gross), then
+  // "You are proposing" with the two fields, then — at the very bottom — the
+  // upload option, OPTIONAL, with no hint paragraphs at all ("hint dena ki
+  // zaroorat nahi"). The upload no longer blocks anything.
   const [gross, setGross] = useState("");
   const [commission, setCommission] = useState("");
+  const [proofName, setProofName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const proofRef = useRef<HTMLInputElement>(null);
   const canSend = !busy && (gross.trim().length > 0 || commission.trim().length > 0);
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Negotiate — {job.title}</DialogTitle>
+          <DialogTitle>Appeal — {job.title}</DialogTitle>
           <DialogDescription>
-            Posted gross: {payDisplay(job) || "—"} · Posted commission: {job.commission || "—"}. Propose new terms — the admin
-            who posted the job accepts or declines from their dashboard.
+            Already up there — commission: <span className="font-semibold text-slate-900">{job.commission || "—"}</span>
+            {" "}· gross: <span className="font-semibold text-slate-900">{payDisplay(job) || "—"}</span>. You are
+            proposing below — the agency desk accepts or declines from their dashboard.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
-          <div className="space-y-1.5">
-            <Label htmlFor="neg-gross">Proposed weekly gross</Label>
-            <Input id="neg-gross" value={gross} onChange={(e) => setGross(e.target.value)} placeholder="e.g. $2,600/wk" />
-          </div>
+          <p className="text-xs font-bold uppercase tracking-wide text-slate-500">You are proposing</p>
           <div className="space-y-1.5">
             <Label htmlFor="neg-commission">Proposed commission</Label>
-            <Input id="neg-commission" value={commission} onChange={(e) => setCommission(e.target.value)} placeholder="e.g. 25%" />
+            <Input id="neg-commission" value={commission} onChange={(e) => setCommission(e.target.value)} placeholder="e.g. 20% of the whole contract" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="neg-gross">Proposed gross</Label>
+            <Input id="neg-gross" value={gross} onChange={(e) => setGross(e.target.value)} placeholder="e.g. $2,600" />
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              ref={proofRef}
+              id="neg-proof"
+              type="file"
+              accept="image/*,.pdf,.doc,.docx"
+              className="hidden"
+              onChange={(e) => setProofName(e.target.files?.[0]?.name || "")}
+            />
+            <Button type="button" variant="outline" size="sm" onClick={() => proofRef.current?.click()}>
+              Attach screenshot / document
+            </Button>
+            {proofName && <span className="truncate text-xs font-semibold text-slate-700">{proofName}</span>}
           </div>
         </div>
         {error && <ErrorRow message={error} />}
@@ -288,6 +336,7 @@ export function NegotiateDialog({ job, onClose, onDone }: { job: MarketJob; onCl
           <Button variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button
             disabled={!canSend}
+            className="bg-violet-700 text-white shadow-sm shadow-violet-700/25 transition-all hover:bg-violet-800"
             onClick={async () => {
               setBusy(true);
               setError(null);
@@ -297,6 +346,7 @@ export function NegotiateDialog({ job, onClose, onDone }: { job: MarketJob; onCl
                   body: JSON.stringify({
                     proposed_weekly_gross: gross.trim() || null,
                     proposed_commission: commission.trim() || null,
+                    attachment_name: proofName.trim() || null,
                   }),
                 });
                 onDone();
@@ -307,7 +357,7 @@ export function NegotiateDialog({ job, onClose, onDone }: { job: MarketJob; onCl
             }}
           >
             {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
-            Send proposal
+            Send appeal
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -316,22 +366,15 @@ export function NegotiateDialog({ job, onClose, onDone }: { job: MarketJob; onCl
 }
 
 export function SubmitCandidateDialog({ job, onClose, onDone }: { job: MarketJob; onClose: () => void; onDone: () => void }) {
-  // v181 — the owner's flow: name + number + email + the resume upload ONLY.
-  // The hint explains what happens after: the agency verifies credibility,
-  // then names the documents and the payout — proceed only if the candidate
-  // has agreed. The sensitive vault is never touched.
-  const [form, setForm] = useState({
-    first_name: "",
-    last_name: "",
-    email: "",
-    phone: "",
-    resume_file_name: "",
-  });
+  // v183 — the owner's resume-only submit: NOTHING about the candidate is
+  // asked (no name, no email, no phone — "uska naam nahi jayega"). The
+  // redacted resume is the whole payload; after the agency approves it, the
+  // rest of the documents unlock in the Submissions tab. The sensitive vault
+  // is never touched.
+  const [resumeFileName, setResumeFileName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const resumeRef = useRef<HTMLInputElement>(null);
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
-    setForm((f) => ({ ...f, [k]: e.target.value }));
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -339,44 +382,31 @@ export function SubmitCandidateDialog({ job, onClose, onDone }: { job: MarketJob
         <DialogHeader>
           <DialogTitle>Submit candidate — {job.title}</DialogTitle>
           <DialogDescription>
-            Share the candidate&apos;s name, phone number and email, and attach the resume — the agency uses these to verify
-            the candidate. Once approved, the agency will confirm the required documents and the payout amount. Proceed
-            only if the candidate has agreed.
+            Please upload the resume so the agency can see if they can move forward and ask for more
+            documents from you. Nothing else is asked here — the resume speaks for the candidate.
           </DialogDescription>
         </DialogHeader>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1.5">
-            <Label htmlFor="fsc-first">First name *</Label>
-            <Input id="fsc-first" value={form.first_name} onChange={set("first_name")} />
+        <div className="space-y-3">
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+            Please hide the candidate&apos;s name, email and phone number in the resume, so that they
+            cannot directly reach the candidate.
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="fsc-last">Last name</Label>
-            <Input id="fsc-last" value={form.last_name} onChange={set("last_name")} />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="fsc-phone">Phone number</Label>
-            <Input id="fsc-phone" type="tel" value={form.phone} onChange={set("phone")} />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="fsc-email">Email</Label>
-            <Input id="fsc-email" type="email" value={form.email} onChange={set("email")} />
-          </div>
-          <div className="col-span-2 space-y-1.5">
-            <Label htmlFor="fsc-resume">Resume</Label>
+            <Label htmlFor="fsc-resume">Upload the resume *</Label>
             <input
               ref={resumeRef}
               id="fsc-resume"
               type="file"
               accept=".pdf,.doc,.docx"
               className="hidden"
-              onChange={(e) => setForm((f) => ({ ...f, resume_file_name: e.target.files?.[0]?.name || "" }))}
+              onChange={(e) => setResumeFileName(e.target.files?.[0]?.name || "")}
             />
             <div className="flex items-center gap-2">
               <Button type="button" variant="outline" size="sm" onClick={() => resumeRef.current?.click()}>
-                Upload resume
+                Upload document
               </Button>
-              <span className={cn("truncate text-xs", form.resume_file_name ? "font-semibold text-slate-700" : "text-slate-400")}>
-                {form.resume_file_name || "PDF, DOC or DOCX"}
+              <span className={cn("truncate text-xs", resumeFileName ? "font-semibold text-slate-700" : "text-slate-400")}>
+                {resumeFileName || "PDF, DOC or DOCX"}
               </span>
             </div>
           </div>
@@ -385,14 +415,18 @@ export function SubmitCandidateDialog({ job, onClose, onDone }: { job: MarketJob
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button
-            disabled={busy || !form.first_name.trim()}
+            disabled={busy || !resumeFileName.trim()}
+            className="bg-violet-700 text-white shadow-sm shadow-violet-700/25 transition-all hover:bg-violet-800"
             onClick={async () => {
               setBusy(true);
               setError(null);
               try {
                 await apiFetch(`/api/v1/network/jobs/${job.id}/market-submit`, {
                   method: "POST",
-                  body: JSON.stringify({ ...form, discipline: job.profession || null }),
+                  body: JSON.stringify({
+                    resume_file_name: resumeFileName.trim(),
+                    discipline: job.profession || null,
+                  }),
                 });
                 onDone();
               } catch (e) {
@@ -402,7 +436,7 @@ export function SubmitCandidateDialog({ job, onClose, onDone }: { job: MarketJob
             }}
           >
             {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
-            Submit
+            Submit resume
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -421,6 +455,14 @@ export function FreelancerJobsList() {
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
+  // v183 — the recruiter's filter set, minus Client: status / type /
+  // profession / states / shift, all client-side over the shared feed.
+  const [status, setStatus] = useState("open");
+  const [type, setType] = useState("");
+  const [professions, setProfessions] = useState<string[]>([]);
+  const [states, setStates] = useState<string[]>([]);
+  const [shifts, setShifts] = useState<string[]>([]);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [questionJob, setQuestionJob] = useState<MarketJob | null>(null);
@@ -454,19 +496,39 @@ export function FreelancerJobsList() {
     setTimeout(() => setFlash(null), 5000);
   };
 
-  // client-side search over the feed (the staff meta endpoints are off-limits)
+  // client-side search + the v183 filter set (the staff meta endpoints are
+  // off-limits, so everything filters over the shared feed)
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    if (!needle) return jobs;
-    return jobs.filter((j) =>
-      [j.title, j.facility, j.location, j.profession, j.state]
-        .some((v) => (v || "").toLowerCase().includes(needle))
-    );
-  }, [jobs, q]);
+    return jobs.filter((j) => {
+      if (needle && ![j.title, j.facility, j.location, j.profession, j.state]
+        .some((v) => (v || "").toLowerCase().includes(needle))) return false;
+      if (status === "open" && (j.status || "open") !== "open") return false;
+      if (type && typeLabel(j.employment_type) !== type) return false;
+      if (professions.length > 0 && !professions.includes(j.profession || "")) return false;
+      if (states.length > 0 && !states.includes(j.state || "")) return false;
+      if (shifts.length > 0 && !shifts.includes(j.shift || "")) return false;
+      return true;
+    });
+  }, [jobs, q, status, type, professions, states, shifts]);
 
   useEffect(() => {
     setPage(1);
-  }, [q, pageSize]);
+  }, [q, pageSize, status, type, professions, states, shifts]);
+
+  const activeFilterCount =
+    (status !== "open" ? 1 : 0) +
+    (type ? 1 : 0) +
+    (professions.length ? 1 : 0) +
+    (states.length ? 1 : 0) +
+    (shifts.length ? 1 : 0);
+
+  function toggleGroup(group: string[], checked: boolean) {
+    setStates((prev) => {
+      const rest = prev.filter((s) => !group.includes(s));
+      return checked ? [...rest, ...group] : rest;
+    });
+  }
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize);
@@ -586,37 +648,24 @@ export function FreelancerJobsList() {
     const slotsTotal = job.slots_total ?? 0;
     const mine = job.my_submissions ?? 0;
     const blocked = slotsLeft === 0 && mine === 0;
-    // v182 — the expanded row's start countdown (computed once per row)
-    const startInfo = startCountdown(job.start_date);
     const rows: React.ReactNode[] = [
       <tr
         key={job.id}
         className={cn(
           "group border-b border-slate-100 transition-colors cursor-pointer hover:bg-slate-50/80",
-          isSel && "bg-emerald-100/40",
+          isSel && "bg-violet-100/40",
           isExp && "border-b-0",
         )}
         onClick={() => setExpandedId((prev) => (prev === job.id ? null : job.id))}
       >
         <td className="relative px-3 py-3" onClick={(e) => e.stopPropagation()}>
           <span className={cn(
-            "absolute left-0 top-1/2 h-0 w-[3px] -translate-y-1/2 rounded-r bg-emerald-600 transition-all duration-200",
+            "absolute left-0 top-1/2 h-0 w-[3px] -translate-y-1/2 rounded-r bg-violet-700 transition-all duration-200",
             isSel ? "h-10" : "group-hover:h-8",
           )} />
-          <Checkbox checked={isSel} onCheckedChange={(v) => toggleSelect(job.id, v === true)} aria-label={`Select ${job.title}`} className="data-[state=checked]:bg-emerald-600 data-[state=checked]:border-emerald-600" />
+          <Checkbox checked={isSel} onCheckedChange={(v) => toggleSelect(job.id, v === true)} aria-label={`Select ${job.title}`} className="data-[state=checked]:bg-violet-700 data-[state=checked]:border-violet-700" />
         </td>
         {COLUMNS.filter((c) => c.id !== "select" && c.id !== "expand").map((c) => cellFor(job, c.id))}
-        {/* v182 — only the engagement chip rides beside the expander now; the
-            slots state lives in its own LEAD column (owner: "slot start me") */}
-        <td className="px-2 py-2.5" key="market-chips">
-          <div className="flex items-center justify-end gap-1.5">
-            {mine > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                <Check className="h-2.5 w-2.5" /> On it · {mine}
-              </span>
-            )}
-          </div>
-        </td>
         <td className="px-3 py-3 text-right" onClick={(e) => e.stopPropagation()}>
           <button
             onClick={() => setExpandedId((prev) => (prev === job.id ? null : job.id))}
@@ -632,72 +681,68 @@ export function FreelancerJobsList() {
     if (isExp) {
       rows.push(
         <tr key={`${job.id}-exp`} className="border-b border-slate-200">
-          <td colSpan={COLUMNS.length + 1} className="px-4 pt-2 pb-4">
+          <td colSpan={COLUMNS.length} className="px-4 pt-2 pb-4">
             <div className="flex flex-col gap-4">
-              <div className="flex flex-col lg:flex-row gap-4">
-                {/* LEFT 60% — v182 the agency's details ("konsi agency h"), the
-                    start countdown ("start kitne din me h") and the point of
-                    contact by NAME only ("details mt dikha bs naam") */}
-                <div className="min-w-0 w-full lg:w-3/5 space-y-3">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/40 p-4 shadow-sm">
-                      <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-emerald-700">
-                        <Building2 className="h-3.5 w-3.5" /> Agency Information
-                      </p>
-                      <p className="mt-2 text-lg font-extrabold text-slate-900">{job.agency_name || "ARYM Staffing"}</p>
-                      <p className="mt-1 text-xs text-slate-600">
-                        Payout promise: <span className="font-semibold text-slate-800">{job.market_payout || "—"}</span>
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-slate-500">
-                        Posted {fmtDate(job.posted_at)} · Commission {job.commission || "—"}
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-slate-200/80 bg-white p-4 shadow-sm">
-                      <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
-                        <CalendarClock className="h-3.5 w-3.5" /> Start
-                      </p>
-                      <p className={cn("mt-2 text-lg font-extrabold", startInfo.tone)}>{startInfo.main}</p>
-                      <p className="mt-1 text-xs text-slate-600">{startInfo.sub}</p>
-                      <p className="mt-0.5 text-[11px] text-slate-500">
-                        Duration {job.duration || "—"}{job.end_date ? ` · ends ${fmtDate(job.end_date)}` : ""}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="rounded-lg border border-slate-200/80 bg-white p-4 shadow-sm">
-                    <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
-                      <UserRound className="h-3.5 w-3.5" /> Point of Contact
+              {/* BOTH boxes the SAME SIZE, side by side (owner: "dono ko ek hi
+                  size kar de") — the agency box carries EVERYTHING underneath
+                  it ("agency ke neeche hi sab kuch"), contacts included, by
+                  NAME only. The Start box is GONE ("start date ki zaroorat
+                  nahi") and the payment is ONE-TIME, its timing decided by
+                  the POC and told beforehand ("pay weekly thodi, one time
+                  payment"). */}
+              <div className="grid gap-3 lg:grid-cols-2">
+                <div className="flex min-w-0 flex-col rounded-lg border border-violet-200/80 bg-violet-50/40 p-4 shadow-sm">
+                  <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-violet-800">
+                    <Building2 className="h-3.5 w-3.5" /> Agency Information
+                  </p>
+                  <p className="mt-2 text-lg font-extrabold text-slate-900">{job.agency_name || "ARYM Staffing"}</p>
+                  <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-600">
+                    <Globe className="h-3 w-3 shrink-0 text-slate-400" />
+                    {job.agency_website ? (
+                      <a href={job.agency_website} target="_blank" rel="noreferrer" className="truncate font-semibold text-violet-800 hover:underline">
+                        {job.agency_website.replace(/^https?:\/\//, "")}
+                      </a>
+                    ) : <span>—</span>}
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Placements: <span className="font-semibold text-slate-800">{job.agency_placements ?? "—"}</span>
+                    {" · "}Typical onboarding:{" "}
+                    <span className="font-semibold text-slate-800">
+                      {job.agency_onboarding_days ? `~${job.agency_onboarding_days} days` : "—"}
+                    </span>
+                  </p>
+                  <p className="mt-1 text-xs text-slate-600">
+                    Payment: <span className="font-semibold text-slate-800">One-time</span>
+                    {job.market_payout ? ` — ${job.market_payout}` : " — the POC decides the timing and tells you beforehand"}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Posted {fmtDate(job.posted_at)} · Commission {job.commission || "—"}
+                  </p>
+                  <div className="mt-auto border-t border-violet-200/60 pt-3">
+                    <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                      <UserRound className="h-3 w-3" /> Point of Contact
                     </p>
-                    <p className="mt-2 text-sm font-bold text-slate-900">{job.poc_name || "—"}</p>
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      Contact details stay with the agency desk — use Ask Question on this page and the answer
-                      lands in your notifications.
-                    </p>
+                    <p className="mt-0.5 text-sm font-bold text-slate-900">{job.poc_name || "—"}</p>
                   </div>
                 </div>
 
-                {/* RIGHT 40% — client notes: the same height as the agency stack,
-                    scrollable inside (v181) */}
-                <div className="min-w-0 w-full lg:w-2/5">
-                  <div className="flex h-full min-h-[220px] flex-col rounded-lg border border-slate-200 bg-white p-3">
-                    <label className="text-xs font-semibold text-slate-700">Client Notes</label>
-                    <div className="mt-1 flex-1 overflow-y-auto rounded-md border border-slate-100 bg-slate-50/50 p-2.5 text-[13px] text-slate-700 whitespace-pre-wrap scrollbar-premium">
-                      {job.client_notes || job.description || <span className="text-slate-400">No notes on this job.</span>}
-                    </div>
+                <div className="flex min-w-0 flex-col rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+                  <label className="text-xs font-bold uppercase tracking-wide text-slate-500">Client Notes</label>
+                  <div className="mt-1 flex-1 text-[13px] leading-relaxed text-slate-700 whitespace-pre-wrap break-words">
+                    {job.client_notes || job.description || <span className="text-slate-400">No notes on this job.</span>}
                   </div>
                 </div>
               </div>
 
-              {/* v181 — the action row sits BELOW the client notes, spanning the
-                  same width as the agency panel stack */}
-              <div className="flex flex-wrap gap-2">
-                <TooltipProvider>
+              {/* the action row — the buttons SPREAD across the full width
+                  below the two boxes (owner: "neeche button faila de") */}
+              <div className="flex flex-wrap gap-2 [&>*]:flex-1 [&>*]:min-w-[128px]">
+                  <TooltipProvider>
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <div>
+                      <div className="w-full">
                         <Button
-                          size="sm" variant="outline"
-                          className={blocked ? "text-slate-400" : undefined}
+                          size="sm" variant="outline" className="w-full"
                           disabled={blocked}
                           onClick={() => setSubmitJob(job)}
                         >
@@ -708,14 +753,14 @@ export function FreelancerJobsList() {
                     {blocked ? <TooltipContent>Slots full — all {slotsTotal} slots are taken on this job</TooltipContent> : null}
                   </Tooltip>
                 </TooltipProvider>
-                <Button size="sm" variant="outline" onClick={() => setQuestionJob(job)}>
+                <Button size="sm" variant="outline" onClick={() => setQuestionJob(job)} className="w-full">
                   <HelpCircle className="mr-1.5 h-4 w-4" /> Ask Question
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => setNegotiateJob(job)}>
-                  <DollarSign className="mr-1.5 h-4 w-4" /> Negotiate
+                <Button size="sm" variant="outline" onClick={() => setNegotiateJob(job)} className="w-full">
+                  <DollarSign className="mr-1.5 h-4 w-4" /> Appeal
                 </Button>
                 <Button
-                  size="sm" variant="outline"
+                  size="sm" variant="outline" className="w-full"
                   onClick={() => {
                     const text = buildJobText(job);
                     copyText(text);
@@ -725,7 +770,7 @@ export function FreelancerJobsList() {
                   <Mail className="mr-1.5 h-4 w-4" /> Email
                 </Button>
                 <Button
-                  size="sm" variant="outline"
+                  size="sm" variant="outline" className="w-full"
                   onClick={() => {
                     copyText(buildJobText(job));
                     window.open("https://www.facebook.com/", "_blank");
@@ -733,7 +778,7 @@ export function FreelancerJobsList() {
                 >
                   <Facebook className="mr-1.5 h-4 w-4" /> Post
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => copyText(buildJobText(job))}>
+                <Button size="sm" variant="outline" onClick={() => copyText(buildJobText(job))} className="w-full">
                   <Copy className="mr-1.5 h-4 w-4" /> Copy
                 </Button>
               </div>
@@ -747,18 +792,32 @@ export function FreelancerJobsList() {
 
   return (
     <div className="space-y-4">
-      {/* Header */}
+      {/* Header — the recruiter's pattern: title + filter chips left */}
       <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
         <div className="space-y-1.5 min-h-[32px]">
           <div className="flex items-baseline gap-3">
             <h2 className="text-2xl font-bold tracking-tight text-slate-900">Jobs</h2>
             <span className="text-sm text-muted-foreground">{filtered.length} shared with you</span>
           </div>
+          {activeFilterCount > 0 && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-violet-700">Filter Active</span>
+              {status !== "open" && <Chip label="Status: all" onClear={() => setStatus("open")} />}
+              {type && <Chip label={`Type: ${type}`} onClear={() => setType("")} />}
+              {professions.map((p) => (
+                <Chip key={p} label={`Profession: ${p}`} onClear={() => setProfessions((prev) => prev.filter((x) => x !== p))} />
+              ))}
+              {states.length > 0 && <Chip label={`States: ${states.length} selected`} onClear={() => setStates([])} />}
+              {shifts.map((sh) => (
+                <Chip key={sh} label={`Shift: ${sh}`} onClear={() => setShifts((prev) => prev.filter((x) => x !== sh))} />
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
       {flash && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+        <div className="flex items-center gap-2 rounded-xl border border-violet-300 bg-violet-50 px-4 py-3 text-sm text-violet-900">
           <Check className="h-4 w-4" /> {flash}
         </div>
       )}
@@ -766,14 +825,14 @@ export function FreelancerJobsList() {
 
       {/* Bulk actions — the same Email / Post / Copy bar the recruiter gets */}
       {selected.size > 0 && (
-        <Card className="border-emerald-600/30 bg-gradient-to-r from-emerald-600 to-emerald-700 p-3 shadow-lg shadow-emerald-600/20">
+        <Card className="border-violet-700/30 bg-gradient-to-r from-violet-700 to-violet-800 p-3 shadow-lg shadow-violet-700/20">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-3">
-              <Badge className="bg-white text-emerald-700 shadow-sm">{selected.size} selected</Badge>
+              <Badge className="bg-white text-violet-800 shadow-sm">{selected.size} selected</Badge>
               {selected.size > BULK_MAX && (
                 <span className="text-xs font-semibold text-amber-200">only {BULK_MAX} at a time</span>
               )}
-              <button onClick={() => setSelected(new Set())} className="text-xs font-medium text-emerald-50 hover:text-white transition-colors">
+              <button onClick={() => setSelected(new Set())} className="text-xs font-medium text-violet-50 hover:text-white transition-colors">
                 Clear
               </button>
             </div>
@@ -831,9 +890,163 @@ export function FreelancerJobsList() {
                 const v = e.target.value;
                 debounceRef.current = setTimeout(() => setQ(v), 300);
               }}
-              className="h-9 border-slate-200 pl-9 shadow-none transition-all placeholder:text-slate-400 focus-visible:border-emerald-400 focus-visible:ring-2 focus-visible:ring-emerald-500/20"
+              className="h-9 border-slate-200 pl-9 shadow-none transition-all placeholder:text-slate-400 focus-visible:border-violet-400 focus-visible:ring-2 focus-visible:ring-violet-600/20"
             />
           </div>
+
+          {/* v183 — the recruiter's Filter button, same place, Client gone */}
+          <DropdownMenu open={filtersOpen} onOpenChange={setFiltersOpen}>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm" className="relative h-9 shrink-0 border-slate-200 text-slate-700 shadow-sm transition-all hover:bg-slate-50 hover:text-slate-900">
+                <SlidersHorizontal className="mr-1.5 h-4 w-4" /> Filter
+                {activeFilterCount > 0 && (
+                  <span className="ml-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-violet-700 px-1 text-[10px] font-bold text-white">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-[24rem]" onCloseAutoFocus={(e) => e.preventDefault()}>
+              <div className="flex items-center justify-between p-2">
+                <span className="text-xs font-semibold text-slate-700">Filters</span>
+                {activeFilterCount > 0 && (
+                  <button
+                    onClick={() => {
+                      setStatus("open"); setType(""); setProfessions([]); setStates([]); setShifts([]); setQ("");
+                    }}
+                    className="text-xs text-violet-700 hover:text-violet-800"
+                  >
+                    Clear all
+                  </button>
+                )}
+              </div>
+              <div className="border-t border-slate-100" />
+
+              {/* Row 1: Status | Job Type */}
+              <div className="grid grid-cols-2 gap-2 p-2">
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground mb-1 block">Status</label>
+                  <Select value={status} onValueChange={setStatus}>
+                    <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="open">Open</SelectItem>
+                      <SelectItem value="all">All</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground mb-1 block">Job Type</label>
+                  <Select value={type || "all"} onValueChange={(v) => setType(v === "all" ? "" : v)}>
+                    <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All</SelectItem>
+                      {TYPE_OPTIONS.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {/* Row 2: Profession | Shift */}
+              <div className="grid grid-cols-2 gap-2 p-2 pt-0">
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground mb-1 block">Profession</label>
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button variant="outline" className="h-9 w-full justify-between text-xs font-normal">
+                        <span className="truncate">{professions.length ? professions.join(", ") : "All"}</span>
+                        <ChevronDown className="h-3 w-3 opacity-50 shrink-0" />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent align="start" className="w-44 p-0">
+                      <div className="p-1 max-h-40 overflow-y-auto">
+                        {PROFESSIONS.map((p) => (
+                          <label key={p} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-slate-50">
+                            <Checkbox
+                              checked={professions.includes(p)}
+                              onCheckedChange={(v) => {
+                                setProfessions((prev) => (v === true ? [...prev, p] : prev.filter((x) => x !== p)));
+                              }}
+                            />
+                            <span className="text-sm">{p}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground mb-1 block">Shift</label>
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button variant="outline" className="h-9 w-full justify-between text-xs font-normal">
+                        <span className="truncate">{shifts.length ? shifts.join(", ") : "All"}</span>
+                        <ChevronDown className="h-3 w-3 opacity-50 shrink-0" />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent align="start" className="w-44 p-0">
+                      <div className="p-1 max-h-40 overflow-y-auto">
+                        {SHIFT_FILTERS.map((sh) => (
+                          <label key={sh} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-slate-50">
+                            <Checkbox
+                              checked={shifts.includes(sh)}
+                              onCheckedChange={(v) => setShifts((prev) => (v === true ? [...prev, sh] : prev.filter((x) => x !== sh)))}
+                            />
+                            <span className="text-sm">{sh}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+                </div>
+              </div>
+
+              {/* States — compact / non-compact on ONE row (recruiter parity) */}
+              <div className="p-2 pt-0">
+                <label className="text-xs font-medium text-muted-foreground mb-1 block">States</label>
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button variant="outline" className="h-9 w-full justify-between text-xs font-normal">
+                      <span>{states.length ? `${states.length} selected` : "All states"}</span>
+                      <ChevronDown className="h-3 w-3 opacity-50" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-80 p-0">
+                    <div className="flex items-center gap-4 border-b border-slate-100 p-3">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <Checkbox checked={states.length > 0 && COMPACT_LIST.every((s) => states.includes(s))} onCheckedChange={(v) => toggleGroup(COMPACT_LIST, v === true)} />
+                        <span className="text-sm font-medium text-slate-900">Compact</span>
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <Checkbox checked={states.length > 0 && NON_COMPACT_LIST.every((s) => states.includes(s))} onCheckedChange={(v) => toggleGroup(NON_COMPACT_LIST, v === true)} />
+                        <span className="text-sm font-medium text-slate-900">Non-compact</span>
+                      </label>
+                      {states.length > 0 && (
+                        <button className="ml-auto text-xs text-slate-500 hover:text-slate-900 flex items-center gap-1" onClick={() => setStates([])}>
+                          <X className="h-3 w-3" /> Clear
+                        </button>
+                      )}
+                    </div>
+                    <div className="max-h-56 overflow-y-auto p-1">
+                      {US_STATES.map((s) => (
+                        <label key={s.code} className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-slate-50">
+                          <Checkbox
+                            checked={states.includes(s.code)}
+                            onCheckedChange={(v) => setStates((prev) => (v === true ? [...prev, s.code] : prev.filter((x) => x !== s.code)))}
+                          />
+                          <span className="text-sm text-slate-900 font-medium w-7">{s.code}</span>
+                          <span className="text-sm text-slate-500">{s.name}</span>
+                          {COMPACT_STATES.has(s.code) && (
+                            <span className="ml-auto text-[10px] uppercase tracking-wide text-slate-400">NLC</span>
+                          )}
+                        </label>
+                      ))}
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              </div>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
           <div className="flex items-center gap-2 shrink-0">
             <span className="text-xs text-muted-foreground hidden sm:inline">Per page</span>
             <Select value={String(pageSize)} onValueChange={(v) => setPageSize(parseInt(v))}>
@@ -860,24 +1073,24 @@ export function FreelancerJobsList() {
           />
         ) : (
           <div className="overflow-x-auto scrollbar-premium">
-            <table className="w-full table-fixed" style={{ minWidth: `${visibleColsWidth + 200}px` }}>
+            <table className="w-full table-fixed" style={{ minWidth: `${visibleColsWidth + 80}px` }}>
               <colgroup>
                 <col style={{ width: "40px" }} />
                 {COLUMNS.filter((c) => c.id !== "select" && c.id !== "expand").map((c) => (
                   <col key={c.id} style={{ width: `${c.width}px` }} />
                 ))}
-                <col style={{ width: "160px" }} />
                 <col style={{ width: "40px" }} />
               </colgroup>
               <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50/95 backdrop-blur supports-[backdrop-filter]:bg-slate-50/80">
                 <tr>
                   <th className="px-1 py-2.5">
-                    <Checkbox checked={allOnPage} onCheckedChange={(v) => toggleAll(v === true)} aria-label="Select all on page" className="data-[state=checked]:bg-emerald-600 data-[state=checked]:border-emerald-600" />
+                    <Checkbox checked={allOnPage} onCheckedChange={(v) => toggleAll(v === true)} aria-label="Select all on page" className="data-[state=checked]:bg-violet-700 data-[state=checked]:border-violet-700" />
                   </th>
                   {COLUMNS.filter((c) => c.id !== "select" && c.id !== "expand").map((c) => (
                     <th key={c.id} className="px-3 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-600">{c.label}</th>
                   ))}
-                  <th className="px-2 py-3 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-600">Market</th>
+                  {/* the On-it chip column is GONE (v184 — owner had the purple
+                      pill removed); the expander rides alone at the end */}
                   <th className="px-1 py-2.5" />
                 </tr>
               </thead>
@@ -916,10 +1129,10 @@ export function FreelancerJobsList() {
         />
       )}
       {negotiateJob && (
-        <NegotiateDialog
+        <AppealDialog
           job={negotiateJob}
           onClose={() => setNegotiateJob(null)}
-          onDone={() => done("Negotiation sent — the agency will accept or decline from their dashboard.")}
+          onDone={() => done("Appeal sent — the agency will accept or decline from their dashboard.")}
         />
       )}
       {submitJob && (
@@ -927,7 +1140,7 @@ export function FreelancerJobsList() {
           job={submitJob}
           onClose={() => setSubmitJob(null)}
           onDone={() => {
-            done("Candidate submitted — a slot was consumed; track it under Submissions.");
+            done("Resume submitted — a slot was consumed; the rest of the documents unlock after the agency approves. Track it under Submissions.");
             void load();
           }}
         />
