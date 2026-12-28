@@ -14,7 +14,18 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from app.db import Base, engine, SessionLocal
-from app.models import Activity, Candidate, Client, Job, Organization, Placement, PlatformStaff, Submission, User
+from app.models import (
+    Activity,
+    Candidate,
+    Client,
+    Job,
+    Organization,
+    OrganizationSetting,
+    Placement,
+    PlatformStaff,
+    Submission,
+    User,
+)
 from app.security import hash_password
 
 
@@ -105,11 +116,18 @@ def main() -> None:
             # Bench jobs carry the freelancer-facing WEEKLY PAY; the poster
             # (created_by) receives bench questions / negotiations on their
             # dashboard + bell — ICU = admin's post, Med-Surg = manager's post.
+            # v183 — the market deal terms the manager writes themselves: the
+            # pay promise ("kab dega pay") + the POC (name only on the UI).
+            # v184 — the payout is ONE-TIME (not weekly): the POC decides the
+            # timing and tells the freelancer beforehand.
             job(clients[0], title="ICU Registered Nurse",
                 discipline="RN", city="Sacramento", state="CA", status="open",
                 source_job_id="1001", posted_date=now - timedelta(days=2),
-                network_visible=True, network_commission="25%",
-                weekly_pay="$2,450/wk gross", created_by_id=admin.id),
+                network_visible=True, network_commission="25% of the whole contract",
+                weekly_pay="$2,450/wk gross",
+                market_payout="One-time payout — the POC confirms the date beforehand",
+                market_poc_name="Vikram Singh", market_poc_phone="+1 720 555 0148",
+                market_poc_email="vikram@demohealthcare.example", created_by_id=admin.id),
             job(clients[0], title="Emergency Room Nurse",
                 discipline="RN", city="Sacramento", state="CA", status="open",
                 source_job_id="1002", posted_date=now - timedelta(days=5),
@@ -125,8 +143,11 @@ def main() -> None:
             job(clients[2], title="Med-Surg Nurse (Nights)",
                 discipline="RN", city="Portland", state="OR", status="open",
                 source_job_id="1005", posted_date=now - timedelta(days=3),
-                network_visible=True, network_commission="20%",
-                weekly_pay="$2,200/wk gross", created_by_id=manager.id),
+                network_visible=True, network_commission="20% of the whole contract",
+                weekly_pay="$2,200/wk gross",
+                market_payout="One lump payout after the contract ends",
+                market_poc_name="Vikram Singh", market_poc_phone="+1 720 555 0148",
+                market_poc_email="vikram@demohealthcare.example", created_by_id=manager.id),
             job(clients[2], title="Radiology Technologist",
                 discipline="Rad Tech", city="Portland", state="OR", status="on_hold",
                 source_job_id="1006", posted_date=now - timedelta(days=12),
@@ -195,10 +216,13 @@ def main() -> None:
                       email="karl.boone@example.com", phone="555-0204", discipline="CNA",
                       specialty="Long-term care", city="Portland", state="OR", status="new",
                       recruiter_id=freelancer.id, created_by_id=freelancer.id),
-            Candidate(organization_id=org.id, first_name="Nina", last_name="Patel",
-                      email="nina.patel@example.com", phone="555-0205", discipline="RN",
-                      specialty="ICU", city="Sacramento", state="CA", status="submitted",
-                      recruiter_id=freelancer.id, created_by_id=freelancer.id),
+            # v183 — the resume-only submit files no name; the resume (redacted)
+            # is the payload. Nina's row demos the APPROVED resume + documents.
+            Candidate(organization_id=org.id, first_name="Candidate", last_name="(name hidden)",
+                      email="", phone="", discipline="RN",
+                      specialty="ICU", city="Sacramento", state="CA", status="new",
+                      recruiter_id=freelancer.id, created_by_id=freelancer.id,
+                      profile_data={"resume_file_name": "nina_resume_redacted.pdf"}),
         ]
         db.add_all(bench_candidates)
         db.flush()
@@ -230,10 +254,11 @@ def main() -> None:
             Submission(organization_id=org.id, candidate_id=bench_candidates[3].id, job_id=jobs[4].id,
                        recruiter_id=freelancer.id, status="REJECTED", source="freelancer",
                        meta=bench_meta(2200, "Backed out — accepted a local contract closer to home.")),
-            # NEW — still in review
+            # NEW — resume APPROVED (v183): the rest-of-documents stage is open
             Submission(organization_id=org.id, candidate_id=bench_candidates[4].id, job_id=jobs[0].id,
                        recruiter_id=freelancer.id, status="NEW", source="freelancer",
-                       meta=bench_meta(2450, "Fresh submission — awaiting agency review.")),
+                       meta={**bench_meta(2450, "Resume approved — waiting on the rest of the documents."),
+                             "resume_approved": True}),
         ]
         db.add_all(bench_submissions)
         db.flush()
@@ -243,6 +268,14 @@ def main() -> None:
             candidate_id=bench_candidates[1].id, job_id=jobs[4].id, client_id=clients[2].id,
             start_date=now - timedelta(days=10), pay_rate="$1,100/wk", bill_rate="$2,200/wk",
             status="active", gross_profit=450,
+        ))
+
+        # v183 — the agency profile the freelancer's expanded row reads: the
+        # website + the agency's own typical-onboarding statement. Placements
+        # are derived from real placement rows, never stored here.
+        db.add(OrganizationSetting(
+            organization_id=org.id, key="profile",
+            value={"website": "https://www.demohealthcarestaffing.example", "onboarding_days": 7},
         ))
 
         # one open question + one open negotiation so the poster dashboards and
