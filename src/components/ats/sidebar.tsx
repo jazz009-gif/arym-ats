@@ -86,7 +86,7 @@ export function Sidebar() {
       <div className="flex flex-col items-center border-b border-slate-200 px-6 py-6">
         <div className={cn(
           "flex h-14 w-14 items-center justify-center rounded-2xl text-white shadow-lg text-lg font-bold",
-          isAdmin ? "bg-slate-900 shadow-slate-900/20" : isManager ? "bg-violet-600 shadow-violet-600/20" : "bg-emerald-600 shadow-emerald-600/20"
+          isAdmin ? "bg-slate-900 shadow-slate-900/20" : isManager ? "bg-violet-600 shadow-violet-600/20" : "bg-violet-700 shadow-violet-700/20"
         )}>
           {initials}
         </div>
@@ -98,7 +98,7 @@ export function Sidebar() {
         </p>
         <span className={cn(
           "mt-1.5 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
-          isAdmin ? "bg-slate-900 text-white" : isManager ? "bg-violet-100 text-violet-700" : "bg-emerald-100 text-emerald-700"
+          isAdmin ? "bg-slate-900 text-white" : isManager ? "bg-violet-100 text-violet-700" : "bg-violet-100 text-violet-800"
         )}>
           <ShieldCheck className="mr-0.5 inline h-3 w-3" />
           {user.role}
@@ -120,11 +120,11 @@ export function Sidebar() {
               className={cn(
                 "flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
                 isActive
-                  ? "bg-emerald-50 text-emerald-700"
+                  ? "bg-violet-50 text-violet-800"
                   : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
               )}
             >
-              <Icon className={cn("h-4 w-4", isActive ? "text-emerald-600" : "text-slate-400")} />
+              <Icon className={cn("h-4 w-4", isActive ? "text-violet-700" : "text-slate-400")} />
               {item.label}
             </button>
           );
